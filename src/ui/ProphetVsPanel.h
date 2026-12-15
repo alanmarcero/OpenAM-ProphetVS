@@ -30,6 +30,19 @@ public:
     bool keyPressed(const juce::KeyPress& key) override;
 
     void refreshSnapshot();
+    void setQwertyEnabled(bool enabled) noexcept {
+        qwertyEnabled_ = enabled;
+        setWantsKeyboardFocus(enabled);
+    }
+    void setScrollWheelEnabled(bool enabled) noexcept { scrollWheelEnabled_ = enabled; }
+    void setInjectedSnapshot(const OpenAmProphetVsProcessor::UiSnapshot& snap) {
+        injectedSnapshot_ = true;
+        snap_ = snap;
+        repaint();
+    }
+
+    std::function<void(const juce::String&, const juce::String&, int, bool, bool, const juce::String&)> onHoverInfo;
+    std::function<void()> onOpenVectorEditor;
 
 private:
     struct ModuleFrame {
@@ -136,6 +149,9 @@ private:
     float dragStartY_ = 0.0f;
     std::array<bool, 256> qwertyDown_{};
     int qwertyOctave_ = 4;
+    bool qwertyEnabled_ = false;
+    bool scrollWheelEnabled_ = true;
+    bool injectedSnapshot_ = false;
 };
 
 } // namespace pvsui

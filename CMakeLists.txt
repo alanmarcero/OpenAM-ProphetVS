@@ -2,10 +2,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 if(APPLE)
-    set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "")
-    if(NOT CMAKE_OSX_ARCHITECTURES)
-        set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "" FORCE)
-    endif()
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
 endif()
 if(MSVC)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -20,15 +17,21 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+include(OpenAMSuite)
+include(CTest)
+
 # Pure C++17 hardware emulator + hybrid DSP core (zero JUCE dependency)
 add_library(pvs_core STATIC
     emu/Cpu68k.cpp
     emu/ProphetVsBoard.cpp
     dsp/ProphetVsEngine.cpp)
-target_include_directories(pvs_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 if(MSVC)
+    target_include_directories(pvs_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_options(pvs_core PRIVATE /O2 /W3)
 else()
+    # Use -iquote so root VERSION file never shadows libc++ <version> on case-insensitive APFS.
+    target_compile_options(pvs_core PUBLIC -iquote "${CMAKE_CURRENT_SOURCE_DIR}")
     target_compile_options(pvs_core PRIVATE -O3 -Wall -Wextra)
 endif()
 
@@ -36,12 +39,17 @@ option(PVS_BUILD_TESTS "Build MC68000 CPU and Prophet VS hardware verification t
 if(PVS_BUILD_TESTS)
     add_executable(test_68k tests/test_68k.cpp)
     target_link_libraries(test_68k PRIVATE pvs_core)
+    add_test(NAME test_68k COMMAND test_68k)
 
     add_executable(test_vs_hw tests/test_vs_hw.cpp)
     target_link_libraries(test_vs_hw PRIVATE pvs_core)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/roms/vs_v12.bin" OR EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/roms/prophet_vs_v12.bin")
+        add_test(NAME test_vs_hw COMMAND test_vs_hw WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+    endif()
 
     add_executable(test_vs_circuits tests/test_vs_circuits.cpp)
     target_link_libraries(test_vs_circuits PRIVATE pvs_core)
+    add_test(NAME test_vs_circuits COMMAND test_vs_circuits)
 endif()
 
 option(PVS_BUILD_PLUGIN "Build JUCE 8 VST3 / Standalone plugin" ON)
@@ -81,7 +89,7 @@ if(PVS_BUILD_PLUGIN)
         NEEDS_MIDI_INPUT TRUE
         NEEDS_MIDI_OUTPUT TRUE
         IS_MIDI_EFFECT FALSE
-        EDITOR_WANTS_KEYBOARD_FOCUS TRUE
+        EDITOR_WANTS_KEYBOARD_FOCUS FALSE
         COPY_PLUGIN_AFTER_BUILD FALSE
         VST3_CATEGORIES Instrument Synth
         AU_MAIN_TYPE kAudioUnitType_MusicDevice
@@ -105,7 +113,7 @@ if(PVS_BUILD_PLUGIN)
         src/ui/ProphetVsPanel.cpp)
 
     target_sources(OpenAMProphetVS PRIVATE ${PVS_PLUGIN_SOURCES})
-    target_include_directories(OpenAMProphetVS PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} src)
+    target_include_directories(OpenAMProphetVS PRIVATE src)
     target_compile_definitions(OpenAMProphetVS PUBLIC
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0
@@ -117,14 +125,20 @@ if(PVS_BUILD_PLUGIN)
             pvs_core
             PvsFontData
             juce::juce_audio_utils
+            juce::juce_gui_extra
         PUBLIC
             juce::juce_recommended_config_flags)
+
+    openam_configure_audio_drivers(OpenAMProphetVS)
+    openam_attach_low_latency_standalone(OpenAMProphetVS "${CMAKE_CURRENT_SOURCE_DIR}/src/suite/LowLatencyStandaloneApp.cpp")
+    openam_add_clap_target(OpenAMProphetVS "com.alanmarcero.openamprophetvs" instrument synthesizer polyphonic stereo)
+    openam_sign_macos_bundles(OpenAMProphetVS)
 
     option(PVS_SNAPSHOT "Build headless UI screenshot renderer" ON)
     if(PVS_SNAPSHOT)
         juce_add_console_app(OpenAmPvsShot PRODUCT_NAME "OpenAmPvsShot")
         target_sources(OpenAmPvsShot PRIVATE tools/snapshot.cpp ${PVS_PLUGIN_SOURCES})
-        target_include_directories(OpenAmPvsShot PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} src)
+        target_include_directories(OpenAmPvsShot PRIVATE src)
         target_compile_definitions(OpenAmPvsShot PRIVATE
             JUCE_WEB_BROWSER=0
             JUCE_USE_CURL=0
@@ -137,6 +151,8 @@ if(PVS_BUILD_PLUGIN)
             pvs_core
             PvsFontData
             juce::juce_audio_utils
+            juce::juce_gui_extra
             juce::juce_recommended_config_flags)
+        add_test(NAME pvs_ui_suite_checks COMMAND OpenAmPvsShot --verify-ui)
     endif()
 endif()
