@@ -215,7 +215,9 @@ void drawKnurledKnob(juce::Graphics& g, juce::Rectangle<float> bounds, float nor
 } // namespace
 
 ProphetVsPanel::ProphetVsPanel(OpenAmProphetVsProcessor& proc) : proc_(proc) {
-    setWantsKeyboardFocus(true);
+    setWantsKeyboardFocus(false);
+    setTitle("Sequential Circuits Prophet VS Front Panel");
+    setDescription("Hardware-accurate Prophet VS vector synthesizer control surface with joystick, 4 I-625 waveforms, 16x2 LCD, and 61-key keyboard");
     loadFonts();
     buildLayout();
     refreshSnapshot();
@@ -236,7 +238,8 @@ void ProphetVsPanel::loadFonts() {
 }
 
 void ProphetVsPanel::refreshSnapshot() {
-    snap_ = proc_.getUiSnapshot();
+    if (!injectedSnapshot_)
+        snap_ = proc_.getUiSnapshot();
 }
 
 void ProphetVsPanel::timerCallback() {
@@ -1447,6 +1450,34 @@ void ProphetVsPanel::mouseMove(const juce::MouseEvent& e) {
         hoveredBtnIdx_ = hit;
         repaint();
     }
+    if (onHoverInfo) {
+        auto emitParam = [&](const char* id, const char* desc) {
+            if (auto* p = proc_.apvts().getParameter(id)) {
+                const float v = proc_.midiCc().valueFor(id);
+                onHoverInfo(p->getName(64), p->getText(p->convertTo0to1(v), 32),
+                            proc_.midiCc().assignment(id), proc_.midiCc().isLocked(id),
+                            proc_.midiCc().isLearning(id), desc);
+            }
+        };
+        if (joyRect_.contains(lp)) {
+            emitParam("joyX", "Drag 2D Vector Joystick (A-C / B-D). Right-click for Lock/MIDI CC; double-click to center.");
+        } else if (dataSliderRect_.contains(lp)) {
+            emitParam("dataSlider", "Data Entry Slider (Shift: fine drag, Double-click: center, Right-click: MIDI CC).");
+        } else if (masterVolRect_.expanded(6.0f).contains(lp)) {
+            emitParam("masterVol", "Prophet VS Master Output Volume (Shift: fine drag, Double-click: reset).");
+        } else if (stereoBalRect_.expanded(6.0f).contains(lp)) {
+            emitParam("stereoBal", "Stereo Output Balance (Shift: fine drag, Double-click: center).");
+        } else if (modWheelRect_.expanded(4.0f).contains(lp)) {
+            emitParam("modWheel", "Modulation Wheel (Right-click: MIDI CC).");
+        } else if (btnDacMode_.contains(lp)) {
+            emitParam("authenticDac", "Toggle authentic 12-bit 31.25 kHz zero-order-hold DAC vs clean linear readout.");
+        } else if (hit >= 0) {
+            onHoverInfo(buttons_[static_cast<size_t>(hit)].label, "Switch", -1, false, false,
+                        "Hardware front-panel matrix switch (driven into MC68000 firmware).");
+        } else {
+            onHoverInfo({}, {}, -1, false, false, {});
+        }
+    }
 }
 
 void ProphetVsPanel::mouseExit(const juce::MouseEvent&) {
@@ -1454,11 +1485,31 @@ void ProphetVsPanel::mouseExit(const juce::MouseEvent&) {
         hoveredBtnIdx_ = -1;
         repaint();
     }
+    if (onHoverInfo)
+        onHoverInfo({}, {}, -1, false, false, {});
 }
 
 void ProphetVsPanel::mouseDown(const juce::MouseEvent& e) {
-    grabKeyboardFocus();
+    if (qwertyEnabled_)
+        grabKeyboardFocus();
     auto lp = toLogical(e.position);
+
+    if (e.mods.isPopupMenu() || e.mods.isAltDown()) {
+        if (joyRect_.contains(lp)) { proc_.midiCc().showMenu({ "joyX", "joyY" }, *this); return; }
+        if (dataSliderRect_.contains(lp)) { proc_.midiCc().showMenu("dataSlider", *this); return; }
+        if (masterVolRect_.expanded(6.0f).contains(lp)) { proc_.midiCc().showMenu("masterVol", *this); return; }
+        if (stereoBalRect_.expanded(6.0f).contains(lp)) { proc_.midiCc().showMenu("stereoBal", *this); return; }
+        if (modWheelRect_.expanded(4.0f).contains(lp)) { proc_.midiCc().showMenu("modWheel", *this); return; }
+        if (btnDacMode_.contains(lp)) { proc_.midiCc().showMenu("authenticDac", *this); return; }
+        if (filterStripRect_.contains(lp)) { proc_.midiCc().showMenu({ "filterCutoff", "filterRes", "filterEnvAmt" }, *this); return; }
+        for (int o = 0; o < 4; ++o) {
+            if (waveTileRects_[static_cast<size_t>(o)].contains(lp)) {
+                static constexpr const char* kOscIds[4] = { "oscWaveA", "oscWaveB", "oscWaveC", "oscWaveD" };
+                proc_.midiCc().showMenu(kOscIds[o], *this);
+                return;
+            }
+        }
+    }
 
     if (btnProgPrev_.contains(lp)) { proc_.uiSelectProgram((snap_.currentProgram + 99) % 100); return; }
     if (btnProgNext_.contains(lp)) { proc_.uiSelectProgram((snap_.currentProgram + 1) % 100); return; }
@@ -1494,22 +1545,27 @@ void ProphetVsPanel::mouseDown(const juce::MouseEvent& e) {
 
     if (joyRect_.contains(lp)) {
         dragTarget_ = DragTarget::Joystick;
+        proc_.uiBeginParamGesture("joyX");
+        proc_.uiBeginParamGesture("joyY");
         mouseDrag(e);
         return;
     }
     if (dataSliderRect_.contains(lp)) {
         dragTarget_ = DragTarget::DataSlider;
+        proc_.uiBeginParamGesture("dataSlider");
         mouseDrag(e);
         return;
     }
     if (masterVolRect_.expanded(6.0f).contains(lp)) {
         dragTarget_ = DragTarget::MasterVol;
+        proc_.uiBeginParamGesture("masterVol");
         dragStartVal_ = snap_.masterVol;
         dragStartY_ = lp.y;
         return;
     }
     if (stereoBalRect_.expanded(6.0f).contains(lp)) {
         dragTarget_ = DragTarget::StereoBal;
+        proc_.uiBeginParamGesture("stereoBal");
         dragStartVal_ = snap_.stereoBal;
         dragStartY_ = lp.y;
         return;
@@ -1521,6 +1577,7 @@ void ProphetVsPanel::mouseDown(const juce::MouseEvent& e) {
     }
     if (modWheelRect_.expanded(4.0f).contains(lp)) {
         dragTarget_ = DragTarget::ModWheel;
+        proc_.uiBeginParamGesture("modWheel");
         mouseDrag(e);
         return;
     }
@@ -1564,12 +1621,14 @@ void ProphetVsPanel::mouseDrag(const juce::MouseEvent& e) {
             break;
         }
         case DragTarget::MasterVol: {
-            float delta = (dragStartY_ - lp.y) / 140.0f;
+            const float sens = e.mods.isShiftDown() ? 0.25f : 1.0f;
+            float delta = ((dragStartY_ - lp.y) / 140.0f) * sens;
             proc_.uiSetMasterVolume(std::clamp(dragStartVal_ + delta, 0.0f, 1.0f));
             break;
         }
         case DragTarget::StereoBal: {
-            float delta = (dragStartY_ - lp.y) / 100.0f;
+            const float sens = e.mods.isShiftDown() ? 0.25f : 1.0f;
+            float delta = ((dragStartY_ - lp.y) / 100.0f) * sens;
             proc_.uiSetStereoBalance(std::clamp(dragStartVal_ + delta, -1.0f, 1.0f));
             break;
         }
@@ -1597,7 +1656,18 @@ void ProphetVsPanel::mouseDrag(const juce::MouseEvent& e) {
 }
 
 void ProphetVsPanel::mouseUp(const juce::MouseEvent&) {
-    if (dragTarget_ == DragTarget::PitchWheel) {
+    if (dragTarget_ == DragTarget::Joystick) {
+        proc_.uiEndParamGesture("joyX");
+        proc_.uiEndParamGesture("joyY");
+    } else if (dragTarget_ == DragTarget::DataSlider) {
+        proc_.uiEndParamGesture("dataSlider");
+    } else if (dragTarget_ == DragTarget::MasterVol) {
+        proc_.uiEndParamGesture("masterVol");
+    } else if (dragTarget_ == DragTarget::StereoBal) {
+        proc_.uiEndParamGesture("stereoBal");
+    } else if (dragTarget_ == DragTarget::ModWheel) {
+        proc_.uiEndParamGesture("modWheel");
+    } else if (dragTarget_ == DragTarget::PitchWheel) {
         proc_.uiSetPitchWheel(0.0f);
     } else if (dragTarget_ == DragTarget::Keyboard && dragLastNote_ >= 0) {
         proc_.uiNoteOff(dragLastNote_);
@@ -1615,11 +1685,14 @@ void ProphetVsPanel::mouseUp(const juce::MouseEvent&) {
 void ProphetVsPanel::mouseDoubleClick(const juce::MouseEvent& e) {
     auto lp = toLogical(e.position);
     if (joyRect_.contains(lp)) proc_.uiSetJoystick(0.0f, 0.0f);
+    else if (dataSliderRect_.contains(lp)) proc_.uiSetDataSlider(0.5f);
+    else if (modWheelRect_.expanded(4.0f).contains(lp)) proc_.uiSetModWheel(0.0f);
     else if (stereoBalRect_.expanded(6.0f).contains(lp)) proc_.uiSetStereoBalance(0.0f);
     else if (masterVolRect_.expanded(6.0f).contains(lp)) proc_.uiSetMasterVolume(0.92f);
 }
 
 void ProphetVsPanel::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) {
+    if (!scrollWheelEnabled_) return;
     auto lp = toLogical(e.position);
     if (dataSliderRect_.contains(lp) || lcdRect_.contains(lp)) {
         proc_.uiSetDataSlider(std::clamp(snap_.dataSlider + wheel.deltaY * 0.04f, 0.0f, 1.0f));
@@ -1631,6 +1704,7 @@ void ProphetVsPanel::mouseWheelMove(const juce::MouseEvent& e, const juce::Mouse
 }
 
 bool ProphetVsPanel::keyPressed(const juce::KeyPress& key) {
+    if (!qwertyEnabled_) return false;
     if (key.getTextCharacter() == 'z' || key.getTextCharacter() == 'Z') {
         qwertyOctave_ = std::max(1, qwertyOctave_ - 1);
         repaint();
@@ -1645,6 +1719,7 @@ bool ProphetVsPanel::keyPressed(const juce::KeyPress& key) {
 }
 
 bool ProphetVsPanel::keyStateChanged(bool) {
+    if (!qwertyEnabled_) return false;
     static constexpr const char* kKeys = "awsedftgyhujkolp;";
     for (int i = 0; kKeys[i] != '\0'; ++i) {
         int code = std::toupper(static_cast<unsigned char>(kKeys[i]));

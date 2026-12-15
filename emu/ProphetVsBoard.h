@@ -162,7 +162,9 @@ public:
 
     // MIDI In / Out via MC6850 ACIA ($E001/$E003 / IRQ3)
     void sendMidiIn(const uint8_t* bytes, size_t len);
+    bool popMidiOutByte(uint8_t& out) noexcept { return acia_.popMidiOutByte(out); }
     std::vector<uint8_t> drainMidiOut() { return acia_.drainMidiOut(); }
+    void setTurboMidi(bool turbo) noexcept { acia_.setTurboMidi(turbo); }
 
     // Program selection & NVRAM / SysEx helpers
     void selectProgram(int prog0to99);
@@ -173,9 +175,28 @@ public:
     void updateNvramChecksum();
     bool verifyNvramChecksum() const;
 
-    // NVRAM & Cartridge serialization
+    // NVRAM, ROM, Edit Buffer & Cartridge serialization
+    const std::array<uint8_t, kRomSize>& rom() const noexcept { return rom_; }
     const std::array<uint8_t, kNvramSize>& nvram() const { return nvram_; }
     void loadNvram(const uint8_t* data, size_t len);
+    const std::array<uint8_t, kCartRamSize>& cartRam() const noexcept { return cartRam_; }
+    void loadCartRam(const uint8_t* data, size_t len) noexcept {
+        if (!data || len == 0) return;
+        const size_t n = std::min(len, kCartRamSize);
+        for (size_t i = 0; i < n; ++i) cartRam_[i] = data[i];
+        cartRam_[0x3FF8] = 'V';
+        cartRam_[0x3FFA] = 'S';
+        cartRam_[0x3FFC] = 0x03;
+    }
+    std::array<uint8_t, 116> captureEditBuffer() const noexcept {
+        std::array<uint8_t, 116> out{};
+        for (size_t i = 0; i < out.size(); ++i) out[i] = workRam_[i];
+        return out;
+    }
+    void restoreEditBuffer(const std::array<uint8_t, 116>& buf) noexcept {
+        for (size_t i = 0; i < buf.size(); ++i) workRam_[i] = buf[i];
+    }
+    void setWorkRamByte(uint16_t addr, uint8_t val) noexcept { workRam_[addr & 0x0FFFu] = val; }
 
     // Live hardware state inspection (for DSP & UI)
     const std::array<I625ChipState, 4>& i625() const { return i625_; }

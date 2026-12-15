@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <vector>
@@ -22,10 +23,14 @@ public:
         txEmpty_ = true;
         overrun_ = false;
         rxQueue_.clear();
-        txOut_.clear();
+        txHead_ = 0;
+        txTail_ = 0;
         rxCooldown_ = 0;
         txCooldown_ = 0;
     }
+
+    void setTurboMidi(bool turbo) noexcept { turboMidi_ = turbo; }
+    bool turboMidi() const noexcept { return turboMidi_; }
 
     void pushMidiInByte(uint8_t b) {
         if (rxQueue_.size() < 65536) {
@@ -37,9 +42,19 @@ public:
         for (size_t i = 0; i < len; ++i) pushMidiInByte(data[i]);
     }
 
+    bool popMidiOutByte(uint8_t& out) noexcept {
+        if (txHead_ == txTail_)
+            return false;
+        out = txRing_[txTail_];
+        txTail_ = (txTail_ + 1u) & kTxMask;
+        return true;
+    }
+
     std::vector<uint8_t> drainMidiOut() {
         std::vector<uint8_t> out;
-        out.swap(txOut_);
+        uint8_t b = 0;
+        while (popMidiOutByte(b))
+            out.push_back(b);
         return out;
     }
 
@@ -53,7 +68,7 @@ public:
             rxData_ = rxQueue_.front();
             rxQueue_.pop_front();
             rxFull_ = true;
-            rxCooldown_ = kCyclesPerMidiByte;
+            rxCooldown_ = turboMidi_ ? (kCyclesPerMidiByte / 8) : kCyclesPerMidiByte;
         }
 
         if (!txEmpty_) {
@@ -95,9 +110,13 @@ public:
 
     void writeData(uint8_t val) {
         if ((ctrl_ & 0x03) == 0x03) return;
-        txOut_.push_back(val);
+        const size_t next = (txHead_ + 1u) & kTxMask;
+        if (next != txTail_) {
+            txRing_[txHead_] = val;
+            txHead_ = next;
+        }
         txEmpty_ = false;
-        txCooldown_ = kCyclesPerMidiByte;
+        txCooldown_ = turboMidi_ ? (kCyclesPerMidiByte / 8) : kCyclesPerMidiByte;
     }
 
     bool irqActive() const {
@@ -115,8 +134,13 @@ private:
     bool rxFull_ = false;
     bool txEmpty_ = true;
     bool overrun_ = false;
+    static constexpr size_t kTxCap = 8192;
+    static constexpr size_t kTxMask = kTxCap - 1;
     std::deque<uint8_t> rxQueue_;
-    std::vector<uint8_t> txOut_;
+    std::array<uint8_t, kTxCap> txRing_{};
+    size_t txHead_ = 0;
+    size_t txTail_ = 0;
+    bool turboMidi_ = true;
     int rxCooldown_ = 0;
     int txCooldown_ = 0;
 };
