@@ -52,6 +52,10 @@ uint8_t clampU(int v, int lo, int hi) {
 
 ProphetVsBoard::ProphetVsBoard() : cpu_(this) {
     initVirtualCartridge();
+    populateCuratedVectorBank();
+    // Seed cartRam_ and live workRam_ so no-ROM mode never shows blank "AAAAAAAA" names.
+    std::memcpy(cartRam_.data(), nvram_.data(), 0x3808u);
+    selectProgramNoRom(0, false);
 }
 
 void ProphetVsBoard::initVirtualCartridge() {
@@ -273,12 +277,44 @@ void ProphetVsBoard::sendMidiIn(const uint8_t* bytes, size_t len) {
 }
 
 void ProphetVsBoard::selectProgram(int prog0to99) {
-    int p = std::clamp(prog0to99, 0, 99);
-    // Send authentic MIDI Program Change on current receive channel so the 68000 firmware
-    // runs its exact program-load routine ($3CA8) and updates LCD + 7-seg + I-625 Wave RAM!
-    uint8_t ch = nvram_[0x3813] & 0x0Fu; // Left receive channel ($B813)
-    uint8_t msg[2] = { static_cast<uint8_t>(0xC0u | ch), static_cast<uint8_t>(p) };
+    const int p = std::clamp(prog0to99, 0, 99);
+    if (!romLoaded_) {
+        selectProgramNoRom(p, ledCart());
+        return;
+    }
+    // Send MIDI Program Change on current receive channel so firmware runs $3CA8.
+    const uint8_t ch = nvram_[0x3813] & 0x0Fu;
+    const uint8_t msg[2] = { static_cast<uint8_t>(0xC0u | ch), static_cast<uint8_t>(p) };
     sendMidiIn(msg, 2);
+}
+
+void ProphetVsBoard::selectProgramNoRom(int prog0to99, bool fromCart) {
+    const int p = std::clamp(prog0to99, 0, 99);
+    std::array<uint8_t, 116> fields{};
+    unpackProgramFromBank(p, fromCart, fields);
+    for (size_t i = 0; i < 116u; ++i)
+        workRam_[i] = fields[i];
+    workRam_[0x0A7Du] = static_cast<uint8_t>(p);
+
+    const uint8_t tens = static_cast<uint8_t>((p / 10) & 0x0Fu);
+    const uint8_t ones = static_cast<uint8_t>((p % 10) & 0x0Fu);
+    latchE400_ = static_cast<uint16_t>((latchE400_ & 0xFF00u) | tens | (ones << 4u) | 0x0800u);
+
+    const uint8_t chorusMode = fields[0x42] & 0x03u;
+    const uint8_t kbMode = fields[0x3B] & 0x03u;
+    uint16_t e500 = 0x03FFu;
+    if (kbMode == 1u) e500 &= static_cast<uint16_t>(~0x0001u);
+    if (kbMode == 2u) e500 &= static_cast<uint16_t>(~0x0002u);
+    if ((chorusMode & 1u) != 0u) e500 &= static_cast<uint16_t>(~0x0008u);
+    if ((chorusMode & 2u) != 0u) e500 &= static_cast<uint16_t>(~0x0010u);
+    if (fromCart) e500 &= static_cast<uint16_t>(~0x0020u);
+    latchE500_ = e500;
+}
+
+void ProphetVsBoard::setCartModeNoRom(bool cart) {
+    if (romLoaded_)
+        return;
+    selectProgramNoRom(currentProgram(), cart);
 }
 
 int ProphetVsBoard::currentProgram() const {
@@ -286,34 +322,43 @@ int ProphetVsBoard::currentProgram() const {
 }
 
 std::string ProphetVsBoard::getProgramName(int prog0to99) const {
+    return getProgramNameInBank(prog0to99, ledCart());
+}
+
+std::string ProphetVsBoard::getProgramNameInBank(int prog0to99, bool fromCart) const {
     std::array<uint8_t, 116> f{};
-    unpackProgram(prog0to99, f);
+    unpackProgramFromBank(prog0to99, fromCart, f);
     std::string s(8, ' ');
-    for (int i = 0; i < 8; ++i) s[i] = decodeNameChar(f[0x4E + i]);
+    for (int i = 0; i < 8; ++i) s[static_cast<size_t>(i)] = decodeNameChar(f[static_cast<size_t>(0x4E + i)]);
     return s;
 }
 
 std::string ProphetVsBoard::getCurrentProgramName() const {
     std::string s(8, ' ');
-    for (int i = 0; i < 8; ++i) s[i] = decodeNameChar(workRamByte(static_cast<uint16_t>(0xC04E + i)));
+    for (int i = 0; i < 8; ++i) s[static_cast<size_t>(i)] = decodeNameChar(workRamByte(static_cast<uint16_t>(0xC04E + i)));
     return s;
 }
 
 void ProphetVsBoard::unpackProgram(int prog0to99, std::array<uint8_t, 116>& outFields) const {
-    int p = std::clamp(prog0to99, 0, 99);
+    unpackProgramFromBank(prog0to99, ledCart(), outFields);
+}
+
+void ProphetVsBoard::unpackProgramFromBank(int prog0to99, bool fromCartridge, std::array<uint8_t, 116>& outFields) const {
+    const auto& mem = fromCartridge ? cartRam_ : nvram_;
+    const int p = std::clamp(prog0to99, 0, 99);
     size_t wordOff = static_cast<size_t>(p) * 0x52u;
     uint32_t bitBuf = 0;
     int bitsLeft = 0;
 
     auto nextBit = [&]() -> uint32_t {
         if (bitsLeft == 0) {
-            uint16_t w = static_cast<uint16_t>((nvram_[wordOff] << 8) | nvram_[wordOff + 1]);
-            wordOff += 2;
+            const uint16_t w = static_cast<uint16_t>((mem[wordOff] << 8u) | mem[wordOff + 1u]);
+            wordOff += 2u;
             bitBuf = w;
             bitsLeft = 16;
         }
-        uint32_t b = (bitBuf >> 15) & 1u;
-        bitBuf = (bitBuf << 1) & 0xFFFFu;
+        const uint32_t b = (bitBuf >> 15u) & 1u;
+        bitBuf = (bitBuf << 1u) & 0xFFFFu;
         --bitsLeft;
         return b;
     };
@@ -321,49 +366,115 @@ void ProphetVsBoard::unpackProgram(int prog0to99, std::array<uint8_t, 116>& outF
     for (int i = 0; i < 116; ++i) {
         uint8_t val = 0;
         for (int b = 0; b < kPackWidths[i]; ++b) {
-            val = static_cast<uint8_t>((val << 1) | nextBit());
+            val = static_cast<uint8_t>((val << 1u) | nextBit());
         }
-        outFields[i] = val;
+        outFields[static_cast<size_t>(i)] = val;
     }
-    // Sign-extend 7-bit signed Mix Env X/Y ($2F..$38) and Voice Pan ($46..$4D)
-    for (int i = 0x2F; i <= 0x38; ++i) {
-        outFields[i] = static_cast<uint8_t>(static_cast<int8_t>(outFields[i] << 1) >> 1);
-    }
-    for (int i = 0x46; i <= 0x4D; ++i) {
-        outFields[i] = static_cast<uint8_t>(static_cast<int8_t>(outFields[i] << 1) >> 1);
-    }
+    // Sign-extend 7-bit signed Mix Env X/Y ($2F..$38) and Voice Pan ($46..$4D).
+    for (int i = 0x2F; i <= 0x38; ++i)
+        outFields[static_cast<size_t>(i)] = static_cast<uint8_t>(static_cast<int8_t>(outFields[static_cast<size_t>(i)] << 1u) >> 1);
+    for (int i = 0x46; i <= 0x4D; ++i)
+        outFields[static_cast<size_t>(i)] = static_cast<uint8_t>(static_cast<int8_t>(outFields[static_cast<size_t>(i)] << 1u) >> 1);
 }
 
 void ProphetVsBoard::packProgram(int prog0to99, const std::array<uint8_t, 116>& fields) {
-    int p = std::clamp(prog0to99, 0, 99);
+    packProgramToBank(prog0to99, ledCart(), fields);
+}
+
+void ProphetVsBoard::packProgramToBank(int prog0to99, bool toCartridge, const std::array<uint8_t, 116>& fields) {
+    auto& mem = toCartridge ? cartRam_ : nvram_;
+    const int p = std::clamp(prog0to99, 0, 99);
     size_t wordOff = static_cast<size_t>(p) * 0x52u;
     uint16_t curWord = 0;
     int bitCount = 0;
 
     auto pushBit = [&](uint32_t bit) {
-        curWord = static_cast<uint16_t>((curWord << 1) | (bit & 1u));
+        curWord = static_cast<uint16_t>((curWord << 1u) | (bit & 1u));
         ++bitCount;
         if (bitCount == 16) {
-            nvram_[wordOff]     = static_cast<uint8_t>(curWord >> 8);
-            nvram_[wordOff + 1] = static_cast<uint8_t>(curWord & 0xFFu);
-            wordOff += 2;
+            mem[wordOff]     = static_cast<uint8_t>(curWord >> 8u);
+            mem[wordOff + 1u] = static_cast<uint8_t>(curWord & 0xFFu);
+            wordOff += 2u;
             curWord = 0;
             bitCount = 0;
         }
     };
 
     for (int i = 0; i < 116; ++i) {
-        int w = kPackWidths[i];
-        uint8_t v = fields[i];
-        for (int b = w - 1; b >= 0; --b) {
+        const int w = kPackWidths[i];
+        const uint8_t v = fields[static_cast<size_t>(i)];
+        for (int b = w - 1; b >= 0; --b)
             pushBit((v >> b) & 1u);
-        }
     }
     if (bitCount > 0) {
         curWord <<= (16 - bitCount);
-        nvram_[wordOff]     = static_cast<uint8_t>(curWord >> 8);
-        nvram_[wordOff + 1] = static_cast<uint8_t>(curWord & 0xFFu);
+        mem[wordOff]     = static_cast<uint8_t>(curWord >> 8u);
+        mem[wordOff + 1u] = static_cast<uint8_t>(curWord & 0xFFu);
     }
+}
+
+void ProphetVsBoard::loadProgramBank(const uint8_t* bank8200, bool toCartridge) {
+    if (bank8200 == nullptr)
+        return;
+    auto& mem = toCartridge ? cartRam_ : nvram_;
+    std::memcpy(mem.data(), bank8200, 0x2008u);
+    if (!toCartridge) {
+        updateNvramChecksum();
+        if (!romLoaded_ && !ledCart())
+            selectProgramNoRom(currentProgram(), false);
+        return;
+    }
+    cartRam_[0x3FF8] = 'V';
+    cartRam_[0x3FFA] = 'S';
+    cartRam_[0x3FFC] = 0x03;
+    if (!romLoaded_ && ledCart())
+        selectProgramNoRom(currentProgram(), true);
+}
+
+void ProphetVsBoard::loadWaveBank(const uint8_t* waves6144, bool toCartridge) {
+    if (waves6144 == nullptr)
+        return;
+    auto& mem = toCartridge ? cartRam_ : nvram_;
+    std::memcpy(mem.data() + 0x2008u, waves6144, 0x1800u);
+    if (toCartridge) {
+        cartRam_[0x3FF8] = 'V';
+        cartRam_[0x3FFA] = 'S';
+        cartRam_[0x3FFC] = 0x03;
+    }
+}
+
+void ProphetVsBoard::loadSingleProgram(int prog0to99, const uint8_t* packed82, bool toCartridge) {
+    if (packed82 == nullptr)
+        return;
+    const int p = std::clamp(prog0to99, 0, 99);
+    auto& mem = toCartridge ? cartRam_ : nvram_;
+    std::memcpy(mem.data() + static_cast<size_t>(p) * 0x52u, packed82, 0x52u);
+    if (!toCartridge) {
+        updateNvramChecksum();
+        if (!romLoaded_ && !ledCart() && currentProgram() == p)
+            selectProgramNoRom(p, false);
+        return;
+    }
+    cartRam_[0x3FF8] = 'V';
+    cartRam_[0x3FFA] = 'S';
+    cartRam_[0x3FFC] = 0x03;
+    if (!romLoaded_ && ledCart() && currentProgram() == p)
+        selectProgramNoRom(p, true);
+}
+
+std::array<uint8_t, 82> ProphetVsBoard::exportPackedProgram(int prog0to99, bool fromCartridge) const {
+    std::array<uint8_t, 82> out{};
+    const int p = std::clamp(prog0to99, 0, 99);
+    const auto& mem = fromCartridge ? cartRam_ : nvram_;
+    std::memcpy(out.data(), mem.data() + static_cast<size_t>(p) * 0x52u, 0x52u);
+    return out;
+}
+
+void ProphetVsBoard::keepLcdBacklightAwake() noexcept {
+    // Reset OS r1.2 268.4s EL backlight countdown at $C796 and assert BKLT EN.
+    workRam_[0x0796u] = 0xFFu;
+    workRam_[0x0797u] = 0xFFu;
+    latchE400_ |= 0x0800u;
 }
 
 void ProphetVsBoard::updateNvramChecksum() {
@@ -395,35 +506,55 @@ void ProphetVsBoard::loadNvram(const uint8_t* data, size_t len) {
 }
 
 void ProphetVsBoard::getWaveformSamples(int waveNum, std::array<int16_t, 128>& out12) const {
-    int w = std::clamp(waveNum, 0, 127);
+    getWaveformSamplesFromBank(waveNum, ledCart(), out12);
+}
+
+void ProphetVsBoard::getWaveformSamplesFromBank(int waveNum, bool fromCartridge, std::array<int16_t, 128>& out12) const {
+    const int w = std::clamp(waveNum, 0, 127);
     if (w == 127) {
-        // Deterministic noise preview for Wave 127 (Noise)
         uint32_t lfsr = 0xACE1u;
         for (int i = 0; i < 128; ++i) {
-            lfsr = (lfsr >> 1) ^ (-(lfsr & 1u) & 0xB400u);
-            out12[i] = static_cast<int16_t>((static_cast<int>(lfsr & 0xFFFu)) - 2048);
+            lfsr = (lfsr >> 1u) ^ (-(lfsr & 1u) & 0xB400u);
+            out12[static_cast<size_t>(i)] = static_cast<int16_t>(static_cast<int>(lfsr & 0xFFFu) - 2048);
         }
         return;
     }
 
     const uint8_t* base = nullptr;
     if (w < 32) {
-        base = &nvram_[0x2008 + static_cast<size_t>(w) * 0xC0u];
-    } else if (romLoaded_) {
-        size_t off = 0xA0C0u + static_cast<size_t>(w) * 0xC0u;
-        if (off + 0xC0u <= kRomSize) base = &rom_[off];
+        const auto& mem = fromCartridge ? cartRam_ : nvram_;
+        base = &mem[0x2008u + static_cast<size_t>(w) * 0xC0u];
+    }
+    if (w >= 32 && romLoaded_) {
+        const size_t off = 0xA0C0u + static_cast<size_t>(w) * 0xC0u;
+        if (off + 0xC0u <= kRomSize)
+            base = &rom_[off];
     }
 
-    if (!base) {
-        out12.fill(0);
+    if (base == nullptr) {
+        // Synthesize a clean deterministic preview shape for ROM waves when no EPROM is loaded.
+        const int idx = w - 32;
+        for (int i = 0; i < 128; ++i) {
+            const double ph = (2.0 * kPi * i) / 128.0;
+            double v = std::cos(ph);
+            if (idx == 1) v = 1.0 - (2.0 * i) / 128.0;
+            if (idx == 2) v = (i < 64) ? 0.92 : -0.92;
+            if (idx >= 3) {
+                const int h1 = 1 + (idx % 5);
+                const int h2 = 2 + ((idx * 3) % 11);
+                v = 0.62 * std::sin(ph * h1) + 0.38 * std::cos(ph * h2 + 0.25 * idx);
+            }
+            out12[static_cast<size_t>(i)] = static_cast<int16_t>(std::clamp(static_cast<int>(std::lround(v * 1980.0)), -2047, 2047));
+        }
         return;
     }
+
     for (int i = 0; i < 128; ++i) {
-        uint8_t hi = base[i];
-        uint8_t loByte = base[128 + (i >> 1)];
-        uint8_t nib = ((i & 1) == 0) ? (loByte >> 4) : (loByte & 0x0Fu);
-        uint16_t u12 = static_cast<uint16_t>((hi << 4) | nib);
-        out12[i] = static_cast<int16_t>((u12 & 0x800u) ? (u12 | 0xF000u) : u12);
+        const uint8_t hi = base[i];
+        const uint8_t loByte = base[128 + (i >> 1)];
+        const uint8_t nib = ((i & 1) == 0) ? (loByte >> 4u) : (loByte & 0x0Fu);
+        const uint16_t u12 = static_cast<uint16_t>((hi << 4u) | nib);
+        out12[static_cast<size_t>(i)] = static_cast<int16_t>((u12 & 0x800u) ? (u12 | 0xF000u) : u12);
     }
 }
 
@@ -531,14 +662,15 @@ void ProphetVsBoard::populateCuratedVectorBank() {
         for (int v = 0; v < 8; ++v) f[0x46 + v] = static_cast<uint8_t>(kSpread[v]);
         // Arp defaults
         f[0x56] = 70; f[0x5C] = 1; f[0x5D] = 1;
-        // Mod matrix defaults: ModWheel -> LFO1 Amt (vibrato on demand!), Velocity -> Filter, Keyboard -> Filter
-        f[0x60] = 0;  // LFO1 base amt = 0 (bring in vibrato via Mod Wheel!)
-        f[0x61] = 0;  // LFO2 base amt = 0
-        f[0x63] = 42; // Velocity amt
-        f[0x64] = 36; // Keyboard track amt
-        f[0x67] = 0x0F; // LFO1 -> Freq A-D vibrato
-        f[0x6B] = 0x10; // Velocity -> Filter
-        f[0x6D] = 0x01; // Keyboard -> Filter
+        // Mod matrix defaults: LFO1 -> Freq A-D, Velocity -> Fil Env, Keyboard -> Filter, ModWheel -> LFO1 Amt.
+        f[0x60] = 0;
+        f[0x61] = 0;
+        f[0x63] = 42;
+        f[0x64] = 36;
+        f[0x67] = 0x0F; // LFO1 -> Freq A-D
+        f[0x6B] = 0x00; // Pressure inactive
+        f[0x6D] = 0x01; // Velocity -> Filter Env
+        f[0x6F] = 0x01; // Keyboard -> Filter Cutoff
         f[0x73] = 0x01; // ModWheel -> LFO1 Amt
         return f;
     };
