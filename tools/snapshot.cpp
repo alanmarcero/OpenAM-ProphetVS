@@ -623,6 +623,22 @@ bool runUiVerificationSuite() {
             || restored.midiCc().assignment("filterCutoff") != 74)
             return fail("State round-trip lost editorExpanded / LockedParams / MidiCcMappings");
 
+        // Regression: lockMasterSection preserves master volume & limiter across setStateInformation()
+        auto lockExt = restored.getExtendedSettings();
+        lockExt.rt.lockMasterSection = true;
+        lockExt.rt.masterVolumeDb = -5.5f;
+        lockExt.rt.limiterMode = 2;
+        restored.applyExtendedSettings(lockExt);
+        restored.uiSetMasterVolume(0.39f, true);
+        restored.setStateInformation(stateBlob.getData(), static_cast<int>(stateBlob.getSize()));
+        const auto afterExt = restored.getExtendedSettings();
+        const float lockedVol = restored.getUiSnapshot().masterVol;
+        if (!afterExt.rt.lockMasterSection
+            || std::abs(afterExt.rt.masterVolumeDb - (-5.5f)) >= 0.01f
+            || afterExt.rt.limiterMode != 2
+            || std::abs(lockedVol - 0.39f) >= 0.01f)
+            return fail("lockMasterSection failed to preserve master volume & limiter across setStateInformation()");
+
         // Open real PopupMenu and immediately destroy editor to prove safe teardown.
         panel.openParamContextMenuForTesting("filterCutoff", deck.getControlRect(pvsparams::ParamId::FilterCutoff));
         if (panel.openMenuCountForTesting() < 1)
