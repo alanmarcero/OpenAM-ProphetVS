@@ -162,18 +162,33 @@ public:
 
     // MIDI In / Out via MC6850 ACIA ($E001/$E003 / IRQ3)
     void sendMidiIn(const uint8_t* bytes, size_t len);
+    size_t pendingMidiRxCount() const noexcept { return acia_.pendingRxCount(); }
+    bool isButtonHeld(ButtonId btn) const noexcept {
+        const int idx = static_cast<int>(btn);
+        if (idx < 0 || idx >= 56)
+            return false;
+        return (switchRows_[static_cast<size_t>(idx >> 3)] & static_cast<uint8_t>(1u << (idx & 7))) != 0u;
+    }
     bool popMidiOutByte(uint8_t& out) noexcept { return acia_.popMidiOutByte(out); }
     std::vector<uint8_t> drainMidiOut() { return acia_.drainMidiOut(); }
     void setTurboMidi(bool turbo) noexcept { acia_.setTurboMidi(turbo); }
 
-    // Program selection & NVRAM / SysEx helpers
+    // Program selection & NVRAM / Cartridge / SysEx helpers
     void selectProgram(int prog0to99);
+    void selectProgramNoRom(int prog0to99, bool fromCart);
+    void setCartModeNoRom(bool cart);
     int  currentProgram() const;
     std::string getProgramName(int prog0to99) const;
+    std::string getProgramNameInBank(int prog0to99, bool fromCart) const;
     std::string getCurrentProgramName() const;
     void populateCuratedVectorBank();
+    void loadProgramBank(const uint8_t* bank8200, bool toCartridge);
+    void loadWaveBank(const uint8_t* waves6144, bool toCartridge);
+    void loadSingleProgram(int prog0to99, const uint8_t* packed82, bool toCartridge);
+    std::array<uint8_t, 82> exportPackedProgram(int prog0to99, bool fromCartridge) const;
     void updateNvramChecksum();
     bool verifyNvramChecksum() const;
+    void keepLcdBacklightAwake() noexcept;
 
     // NVRAM, ROM, Edit Buffer & Cartridge serialization
     const std::array<uint8_t, kRomSize>& rom() const noexcept { return rom_; }
@@ -209,7 +224,8 @@ public:
     bool audioUnmuted() const { return (latchE400_ & 0x0400u) != 0; }
     bool chorusLeftOn() const { return (latchE400_ & 0x0100u) != 0; }
     bool chorusRightOn() const { return (latchE400_ & 0x0200u) != 0; }
-    bool midiLedOn() const { return (latchE400_ & 0x0800u) == 0; }
+    // Schematic SD2400-3 U320 D11 -> BKLT EN (active-high EL LCD backlight enable).
+    bool lcdBacklightOn() const { return (latchE400_ & 0x0800u) != 0; }
     int  sevenSegLeftDigit() const { return latchE400_ & 0x0Fu; }         // 0..9, 0xA/0xF = blank
     int  sevenSegRightDigit() const { return (latchE400_ >> 4) & 0x0Fu; } // 0..9, 0xA/0xF = blank
     bool ledSplit() const     { return (latchE500_ & 0x0001u) == 0; }
@@ -230,11 +246,13 @@ public:
         return static_cast<uint16_t>((workRam_[off] << 8) | workRam_[(off + 1) & 0x0FFFu]);
     }
     void unpackProgram(int prog0to99, std::array<uint8_t, 116>& outFields) const;
+    void unpackProgramFromBank(int prog0to99, bool fromCartridge, std::array<uint8_t, 116>& outFields) const;
     void packProgram(int prog0to99, const std::array<uint8_t, 116>& fields);
+    void packProgramToBank(int prog0to99, bool toCartridge, const std::array<uint8_t, 116>& fields);
 
-    // Direct edit-buffer parameter tweak (triggers firmware recalc naturally or updates live)
-    // Helper to extract any of the 128 waveforms (0..31 User RAM, 32..126 ROM, 127 Noise)
+    // Extract any of the 128 waveforms (0..31 active bank User RAM, 32..126 ROM/preview, 127 Noise).
     void getWaveformSamples(int waveNum, std::array<int16_t, 128>& out12) const;
+    void getWaveformSamplesFromBank(int waveNum, bool fromCartridge, std::array<int16_t, 128>& out12) const;
 
     // Bus68k implementation
     uint8_t  read8(uint32_t addr) override;
