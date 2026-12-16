@@ -1656,14 +1656,18 @@ void OpenAmProphetVsProcessor::applyPatchStateTree(const juce::ValueTree& tree) 
     if (!tree.isValid())
         return;
     std::lock_guard<std::mutex> lock(hwMutex_);
+    drainUiCommandsLocked();
     const auto locked = captureLockedSynthParamsLocked();
+    const bool keepMaster = extSettings_.rt.lockMasterSection || midiCc_.isLocked("masterVol");
+    const auto* masterRaw = apvts_.getRawParameterValue("masterVol");
+    const float prevMasterVol = masterRaw != nullptr ? masterRaw->load() : masterVol_;
     if (auto apvtsTree = tree.getChildWithName(apvts_.state.getType()); apvtsTree.isValid())
         apvts_.replaceState(apvtsTree.createCopy());
     joyX_ = static_cast<float>(tree.getProperty("joyX", 0.0));
     joyY_ = static_cast<float>(tree.getProperty("joyY", 0.0));
     modWheel_ = static_cast<float>(tree.getProperty("modWheel", 0.0));
     dataSlider_ = static_cast<float>(tree.getProperty("dataSlider", 0.5));
-    masterVol_ = static_cast<float>(tree.getProperty("masterVol", 0.92));
+    masterVol_ = keepMaster ? prevMasterVol : static_cast<float>(tree.getProperty("masterVol", 0.92));
     stereoBal_ = static_cast<float>(tree.getProperty("stereoBal", 0.0));
     authenticDac_ = static_cast<bool>(tree.getProperty("authenticDac", true));
     board_.setJoystick(joyX_, joyY_);

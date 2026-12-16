@@ -639,6 +639,14 @@ bool runUiVerificationSuite() {
             || std::abs(lockedVol - 0.39f) >= 0.01f)
             return fail("lockMasterSection failed to preserve master volume & limiter across setStateInformation()");
 
+        // Regression: pastePatchFromClipboard preserves locked masterVol
+        restored.uiSetMasterVolume(0.88f, true);
+        restored.copyPatchToClipboard();
+        restored.uiSetMasterVolume(0.26f, true);
+        restored.pastePatchFromClipboard();
+        if (std::abs(restored.getUiSnapshot().masterVol - 0.26f) >= 0.01f)
+            return fail("pastePatchFromClipboard clobbered locked masterVol");
+
         // Open real PopupMenu and immediately destroy editor to prove safe teardown.
         panel.openParamContextMenuForTesting("filterCutoff", deck.getControlRect(pvsparams::ParamId::FilterCutoff));
         if (panel.openMenuCountForTesting() < 1)
