@@ -1,14 +1,18 @@
-# OpenAM-ProphetVS — Hardware-Level Sequential Circuits Prophet VS Emulator (VST3 / Standalone)
+# OpenAM-ProphetVS — Hardware-Level 1986 Sequential Circuits Prophet VS Emulator
 cmake_minimum_required(VERSION 3.22)
 
 if(APPLE)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
+    if(NOT CMAKE_OSX_ARCHITECTURES)
+        set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "" FORCE)
+    endif()
 endif()
 if(MSVC)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     add_compile_options(/utf-8)
 endif()
 
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" PVS_VERSION LIMIT_COUNT 1)
 string(STRIP "${PVS_VERSION}" PVS_VERSION)
 
@@ -21,11 +25,13 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(OpenAMSuite)
 include(CTest)
 
-# Pure C++17 hardware emulator + hybrid DSP core (zero JUCE dependency)
+# Pure C++17 hardware emulator + hybrid DSP + SysEx core (zero JUCE dependency)
 add_library(pvs_core STATIC
     emu/Cpu68k.cpp
     emu/ProphetVsBoard.cpp
-    dsp/ProphetVsEngine.cpp)
+    dsp/ProphetVsEngine.cpp
+    sysex/ProphetVsSysex.cpp)
+set_target_properties(pvs_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 if(MSVC)
     target_include_directories(pvs_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_options(pvs_core PRIVATE /O2 /W3)
@@ -33,9 +39,11 @@ else()
     # Use -iquote so root VERSION file never shadows libc++ <version> on case-insensitive APFS.
     target_compile_options(pvs_core PUBLIC -iquote "${CMAKE_CURRENT_SOURCE_DIR}")
     target_compile_options(pvs_core PRIVATE -O3 -Wall -Wextra)
+    set_source_files_properties(sysex/ProphetVsSysex.cpp
+        PROPERTIES COMPILE_OPTIONS "-O3;-Wall;-Wextra;-Wshadow;-Wunreachable-code")
 endif()
 
-option(PVS_BUILD_TESTS "Build MC68000 CPU and Prophet VS hardware verification tests" ON)
+option(PVS_BUILD_TESTS "Build MC68000 CPU, circuit, SysEx, and parameter unit tests" ON)
 if(PVS_BUILD_TESTS)
     add_executable(test_68k tests/test_68k.cpp)
     target_link_libraries(test_68k PRIVATE pvs_core)
@@ -50,9 +58,25 @@ if(PVS_BUILD_TESTS)
     add_executable(test_vs_circuits tests/test_vs_circuits.cpp)
     target_link_libraries(test_vs_circuits PRIVATE pvs_core)
     add_test(NAME test_vs_circuits COMMAND test_vs_circuits)
+
+    add_executable(test_vs_sysex tests/test_vs_sysex.cpp)
+    target_link_libraries(test_vs_sysex PRIVATE pvs_core)
+    if(NOT MSVC)
+        target_compile_options(test_vs_sysex PRIVATE -O2 -Wall -Wextra -Wshadow -Wunreachable-code)
+    endif()
+    add_test(NAME test_vs_sysex COMMAND test_vs_sysex "${CMAKE_CURRENT_SOURCE_DIR}/presets")
+
+    add_executable(test_vs_params tests/test_vs_params.cpp)
+    target_link_libraries(test_vs_params PRIVATE pvs_core)
+    if(NOT MSVC)
+        target_compile_options(test_vs_params PRIVATE -O2 -Wall -Wextra -Wshadow -Wunreachable-code)
+    endif()
+    add_test(NAME test_vs_params COMMAND test_vs_params)
 endif()
 
-option(PVS_BUILD_PLUGIN "Build JUCE 8 VST3 / Standalone plugin" ON)
+option(PVS_BUILD_PLUGIN "Build JUCE 8 VST3 / AU / LV2 / CLAP / Standalone plugin" ON)
+option(PVS_TRADEMARK_FREE "Swap Prophet VS front-panel wordmark to OpenAM-ProphetVS" OFF)
+
 if(PVS_BUILD_PLUGIN)
     set(PVS_JUCE_DIR "" CACHE PATH "Path to local JUCE 8 checkout (empty: fetch from GitHub)")
     if(PVS_JUCE_DIR)
@@ -89,7 +113,7 @@ if(PVS_BUILD_PLUGIN)
         NEEDS_MIDI_INPUT TRUE
         NEEDS_MIDI_OUTPUT TRUE
         IS_MIDI_EFFECT FALSE
-        EDITOR_WANTS_KEYBOARD_FOCUS FALSE
+        EDITOR_WANTS_KEYBOARD_FOCUS TRUE
         COPY_PLUGIN_AFTER_BUILD FALSE
         VST3_CATEGORIES Instrument Synth
         AU_MAIN_TYPE kAudioUnitType_MusicDevice
@@ -100,30 +124,59 @@ if(PVS_BUILD_PLUGIN)
         HEADER_NAME "PvsFontData.h"
         NAMESPACE pvsfonts
         SOURCES
-            fonts/Michroma-Regular.ttf
-            fonts/ArchivoCondensed-Bold.ttf
+            fonts/Archivo-BoldItalic.ttf
+            fonts/Archivo-Italic.ttf
+            fonts/Archivo-SemiBoldItalic.ttf
+            fonts/ArchivoCondensed-BoldItalic.ttf
             fonts/ArchivoSemiCondensed-Bold.ttf
-            fonts/Jost-Medium.ttf
-            fonts/Jost-SemiBold.ttf
             fonts/JetBrainsMono-Medium.ttf)
+
+    juce_add_binary_data(PvsPresetData
+        HEADER_NAME "PvsPresetData.h"
+        NAMESPACE pvspresets
+        SOURCES
+            presets/sci_factory_set1_patches.syx
+            presets/sci_factory_set1_waves.syx
+            presets/sci_factory_rom_cart_patches.syx
+            presets/sci_factory_rom_cart_waves.syx
+            presets/sci_factory_cart1_patches.syx
+            presets/sci_midi_set5_patches.syx
+            presets/sci_midi_set3_patches.syx
+            presets/sci_midi_set3_5_waves.syx
+            presets/cary_collection_patches.syx
+            presets/cary_collection_waves.syx
+            presets/vs_keyboard_library_patches.syx
+            presets/vs_keyboard_library_waves.syx
+            presets/christian_internal_patches.syx
+            presets/christian_internal_waves.syx
+            presets/john_moser_patches.syx
+            presets/john_moser_waves.syx
+            presets/akwf_cc0_waves.syx)
 
     set(PVS_PLUGIN_SOURCES
         src/PluginProcessor.cpp
         src/PluginEditor.cpp
-        src/ui/ProphetVsPanel.cpp)
+        src/ui/ProphetVsPanel.cpp
+        src/ui/ProphetVsEditorDeck.cpp)
 
     target_sources(OpenAMProphetVS PRIVATE ${PVS_PLUGIN_SOURCES})
     target_include_directories(OpenAMProphetVS PRIVATE src)
+    if(NOT MSVC)
+        set_source_files_properties(${PVS_PLUGIN_SOURCES}
+            PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Wshadow;-Wunreachable-code")
+    endif()
     target_compile_definitions(OpenAMProphetVS PUBLIC
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0
         JUCE_VST3_CAN_REPLACE_VST2=0
         JUCE_DISPLAY_SPLASH_SCREEN=0
-        JUCE_REPORT_APP_USAGE=0)
+        JUCE_REPORT_APP_USAGE=0
+        PVS_TRADEMARK_FREE=$<BOOL:${PVS_TRADEMARK_FREE}>)
     target_link_libraries(OpenAMProphetVS
         PRIVATE
             pvs_core
             PvsFontData
+            PvsPresetData
             juce::juce_audio_utils
             juce::juce_gui_extra
         PUBLIC
@@ -139,6 +192,10 @@ if(PVS_BUILD_PLUGIN)
         juce_add_console_app(OpenAmPvsShot PRODUCT_NAME "OpenAmPvsShot")
         target_sources(OpenAmPvsShot PRIVATE tools/snapshot.cpp ${PVS_PLUGIN_SOURCES})
         target_include_directories(OpenAmPvsShot PRIVATE src)
+        if(NOT MSVC)
+            set_source_files_properties(tools/snapshot.cpp ${PVS_PLUGIN_SOURCES}
+                PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Wshadow;-Wunreachable-code")
+        endif()
         target_compile_definitions(OpenAmPvsShot PRIVATE
             JUCE_WEB_BROWSER=0
             JUCE_USE_CURL=0
@@ -146,13 +203,15 @@ if(PVS_BUILD_PLUGIN)
             JUCE_REPORT_APP_USAGE=0
             JUCE_STANDALONE_APPLICATION=1
             JucePlugin_Build_Standalone=0
-            JUCE_MODAL_LOOPS_PERMITTED=1)
+            JUCE_MODAL_LOOPS_PERMITTED=1
+            PVS_TRADEMARK_FREE=$<BOOL:${PVS_TRADEMARK_FREE}>)
         target_link_libraries(OpenAmPvsShot PRIVATE
             pvs_core
             PvsFontData
+            PvsPresetData
             juce::juce_audio_utils
             juce::juce_gui_extra
             juce::juce_recommended_config_flags)
-        add_test(NAME pvs_ui_suite_checks COMMAND OpenAmPvsShot --verify-ui)
+        add_test(NAME pvs_ui_suite_checks COMMAND OpenAmPvsShot --demo --norom --test-ui)
     endif()
 endif()

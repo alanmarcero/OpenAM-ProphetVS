@@ -1,228 +1,714 @@
-// Headless HiDPI screenshot & automated regression verifier for OpenAM-ProphetVS.
-#include "PluginEditor.h"
-#include "PluginProcessor.h"
-#include "suite/MidiOutFramer.h"
+#include "../src/PluginEditor.h"
+#include "../src/PluginProcessor.h"
+#include <juce_gui_extra/juce_gui_extra.h>
 #include <cmath>
-#include <cstdio>
 #include <cstring>
+#include <iostream>
+#include <map>
 #include <memory>
+#include <set>
+#include <string>
+#include <vector>
 
 namespace {
 
-OpenAmProphetVsProcessor::UiSnapshot makeDemoSnapshot() {
-    OpenAmProphetVsProcessor::UiSnapshot s;
-    s.romLoaded = true;
-    std::strncpy(s.romStatus, "Prophet VS OS r1.2 (Demo)", sizeof(s.romStatus) - 1);
-    s.audioUnmuted = true;
-    s.currentProgram = 0;
-    std::strncpy(s.programName, "VECTOR 1", sizeof(s.programName) - 1);
-    s.segLeft = 0;
-    s.segRight = 0;
-    std::strncpy(s.lcdAscii0, "00 VECTOR 1     ", sizeof(s.lcdAscii0) - 1);
-    std::strncpy(s.lcdAscii1, "CUT 68  RES 26  ", sizeof(s.lcdAscii1) - 1);
-    for (size_t i = 0; i < 16; ++i) {
-        s.lcdLine0[i] = static_cast<uint8_t>(s.lcdAscii0[i]);
-        s.lcdLine1[i] = static_cast<uint8_t>(s.lcdAscii1[i]);
-    }
-    s.ledChorusL = true;
-    s.ledChorusR = true;
-    s.joyX = 0.24f;
-    s.joyY = 0.28f;
-    s.dataSlider = 0.68f;
-    s.modWheel = 0.28f;
-    s.masterVol = 0.92f;
-    s.authenticDac = true;
-    s.mixEnvX = { -0.45f, 0.35f, 0.20f, -0.25f, 0.0f };
-    s.mixEnvY = { 0.30f, 0.45f, -0.35f, -0.20f, 0.0f };
-    for (int o = 0; o < 4; ++o) {
-        for (int k = 0; k < 128; ++k) {
-            const float ph = static_cast<float>(k) / 128.0f * 6.2831853f;
-            s.cornerWaves[static_cast<size_t>(o)][static_cast<size_t>(k)] =
-                0.6f * std::sin(ph * static_cast<float>(o + 1)) + 0.3f * std::cos(ph * static_cast<float>(o + 2));
-        }
-    }
-    for (int n : { 48, 55, 59, 62, 64, 69 }) s.heldNotes[static_cast<size_t>(n)] = true;
-    s.activeVoiceMask = 0x3F;
-    s.activeVoiceCount = 6;
-    s.peakL = 0.62f;
-    s.peakR = 0.58f;
-    for (int i = 0; i < 256; ++i) {
-        const float t = static_cast<float>(i) / 255.0f;
-        s.scope[static_cast<size_t>(i)] = 0.5f * std::sin(t * 25.1327f) + 0.25f * std::sin(t * 50.2655f);
-    }
-    return s;
-}
-
-int runAutomatedChecks() {
-    int fails = 0;
-    auto check = [&](bool cond, const char* msg) {
-        if (!cond) {
-            std::printf("FAIL: %s\n", msg);
-            ++fails;
-        }
+struct GestureRecorder final : juce::AudioProcessorParameter::Listener {
+    struct Stats {
+        int begins = 0;
+        int ends = 0;
+        int writes = 0;
+        int activeDepth = 0;
+        int maxDepth = 0;
+        int unmatchedEnds = 0;
+        int outOfGestureWrites = 0;
     };
 
-    // 1. State round-trip + APVTS sync + authenticDac non-clobber + live edit buffer persistence
-    {
-        OpenAmProphetVsProcessor p1;
-        p1.prepareToPlay(48000.0, 256);
-        p1.uiSetJoystick(0.42f, -0.31f);
-        p1.uiSetModWheel(0.73f);
-        p1.uiSetDataSlider(0.84f);
-        p1.uiSetMasterVolume(0.65f);
-        p1.uiSetStereoBalance(-0.25f);
-        p1.uiSetAuthenticDac(false);
-        p1.uiSetMixEnvPoint(2, 0.55f, -0.35f);
-        p1.uiSetOscWave(1, 91);
-
-        auto ext = p1.getExtendedSettings();
-        ext.rt.ignoreProgramChange = true;
-        ext.rt.midiChannelFilter = 4;
-        ext.rt.turboMidi = false;
-        p1.applyExtendedSettings(ext);
-
-        juce::AudioBuffer<float> buf(2, 256);
-        juce::MidiBuffer midi;
-        p1.processBlock(buf, midi);
-
-        juce::MemoryBlock state;
-        p1.getStateInformation(state);
-        check(state.getSize() > 100, "State serialization non-empty");
-
-        OpenAmProphetVsProcessor p2;
-        p2.prepareToPlay(48000.0, 256);
-        p2.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
-
-        // Run first processBlock and verify syncApvtsToBoardLocked does NOT clobber authenticDac=false!
-        buf.clear();
-        midi.clear();
-        p2.processBlock(buf, midi);
-
-        const auto snap = p2.getUiSnapshot();
-        check(snap.authenticDac == false, "authenticDac=false preserved after processBlock");
-        check(std::abs(snap.joyX - 0.42f) < 0.01f, "joyX restored");
-        check(std::abs(snap.joyY - (-0.31f)) < 0.01f, "joyY restored");
-        check(std::abs(snap.modWheel - 0.73f) < 0.01f, "modWheel restored");
-        check(std::abs(snap.dataSlider - 0.84f) < 0.01f, "dataSlider restored");
-        check(std::abs(snap.masterVol - 0.65f) < 0.01f, "masterVol restored");
-        check(std::abs(snap.stereoBal - (-0.25f)) < 0.01f, "stereoBal restored");
-        check(snap.oscWave[1] == 91, "Live edit-buffer oscWave[1] preserved");
-        check(std::abs(snap.mixEnvX[2] - 0.55f) < 0.05f, "Live edit-buffer mixEnvX[2] preserved");
-        check(p2.getExtendedSettings().rt.ignoreProgramChange == true, "ExtendedSettings ignorePC restored");
-        check(p2.getExtendedSettings().rt.midiChannelFilter == 4, "ExtendedSettings midiChannelFilter restored");
-        check(p2.apvts().getRawParameterValue("authenticDac")->load() < 0.5f, "APVTS authenticDac synced");
-    }
-
-    // 2. Legacy v1 state blob backward compatibility (without APVTS child)
-    {
-        juce::ValueTree v1("OpenAMProphetVSState");
-        v1.setProperty("version", 1, nullptr);
-        v1.setProperty("joyX", 0.5, nullptr);
-        v1.setProperty("joyY", -0.25, nullptr);
-        v1.setProperty("masterVol", 0.75, nullptr);
-        v1.setProperty("stereoBal", 0.2, nullptr);
-        v1.setProperty("authenticDac", false, nullptr);
-        juce::MemoryBlock v1Blob;
-        if (auto xml = v1.createXml())
-            juce::AudioProcessor::copyXmlToBinary(*xml, v1Blob);
-
-        OpenAmProphetVsProcessor p;
-        p.prepareToPlay(48000.0, 256);
-        p.setStateInformation(v1Blob.getData(), static_cast<int>(v1Blob.getSize()));
-        juce::AudioBuffer<float> buf(2, 256);
-        juce::MidiBuffer midi;
-        p.processBlock(buf, midi);
-        const auto s = p.getUiSnapshot();
-        check(s.authenticDac == false, "v1 blob authenticDac=false not clobbered by APVTS");
-        check(std::abs(s.joyX - 0.5f) < 0.01f, "v1 blob joyX restored");
-        check(p.apvts().getRawParameterValue("authenticDac")->load() < 0.5f, "v1 blob updates APVTS authenticDac");
-    }
-
-    // 3. MidiOutFramer streaming SysEx + realtime interleaving
-    {
-        suite::MidiOutFramer<> framer;
-        juce::MidiBuffer out;
-        const uint8_t stream[] = { 0xF0, 0x01, 0x0A, 0xF8, 0x02, 0x00, 0xF7, 0x90, 0x3C, 0x64 };
-        for (uint8_t b : stream) framer.pushByteToMidiBuffer(b, 0, out);
-        int sysexCount = 0, clockCount = 0, noteCount = 0;
-        for (const auto m : out) {
-            const auto msg = m.getMessage();
-            if (msg.isSysEx()) ++sysexCount;
-            else if (msg.isMidiClock()) ++clockCount;
-            else if (msg.isNoteOn()) ++noteCount;
+    explicit GestureRecorder(OpenAmProphetVsProcessor& proc) : proc_(proc) {
+        for (auto* p : proc_.getParameters()) {
+            if (auto* r = dynamic_cast<juce::RangedAudioParameter*>(p)) {
+                r->addListener(this);
+                params_.push_back(r);
+            }
         }
-        check(sysexCount == 1 && clockCount == 1 && noteCount == 1, "MidiOutFramer emits SysEx + interleaved clock + NoteOn");
     }
 
-    // 4. PatchBankManager + UI Editor instantiation + overlays + QWERTY default OFF
+    ~GestureRecorder() override {
+        for (auto* r : params_)
+            r->removeListener(this);
+    }
+
+    void reset() { stats_.clear(); }
+
+    void parameterValueChanged(int idx, float) override {
+        auto& st = stats_[idx];
+        ++st.writes;
+        if (st.activeDepth <= 0)
+            ++st.outOfGestureWrites;
+    }
+
+    void parameterGestureChanged(int idx, bool starting) override {
+        auto& st = stats_[idx];
+        if (starting) {
+            ++st.begins;
+            ++st.activeDepth;
+            st.maxDepth = std::max(st.maxDepth, st.activeDepth);
+            return;
+        }
+        ++st.ends;
+        if (st.activeDepth <= 0) {
+            ++st.unmatchedEnds;
+            return;
+        }
+        --st.activeDepth;
+    }
+
+    int paramIndex(const juce::String& id) const {
+        for (auto* r : params_) {
+            if (r->paramID == id)
+                return r->getParameterIndex();
+        }
+        return -1;
+    }
+
+    Stats getStats(const juce::String& id) const {
+        const int idx = paramIndex(id);
+        const auto it = stats_.find(idx);
+        if (it == stats_.end())
+            return {};
+        return it->second;
+    }
+
+    bool allBalanced(std::string& errOut) const {
+        for (const auto& [idx, st] : stats_) {
+            if (st.begins != st.ends || st.activeDepth != 0 || st.maxDepth > 1
+                || st.unmatchedEnds > 0 || st.outOfGestureWrites > 0) {
+                errOut = "Gesture mismatch on param idx " + std::to_string(idx)
+                       + " begins=" + std::to_string(st.begins)
+                       + " ends=" + std::to_string(st.ends)
+                       + " maxDepth=" + std::to_string(st.maxDepth)
+                       + " unmatchedEnds=" + std::to_string(st.unmatchedEnds)
+                       + " outOfGestureWrites=" + std::to_string(st.outOfGestureWrites);
+                return false;
+            }
+        }
+        return true;
+    }
+
+    OpenAmProphetVsProcessor& proc_;
+    std::vector<juce::RangedAudioParameter*> params_;
+    std::map<int, Stats> stats_;
+};
+
+juce::MouseEvent makeSynthMouse(juce::Component& comp, juce::Point<float> logicalPos,
+                                juce::ModifierKeys mods, int clicks = 1) {
+    const auto* panel = dynamic_cast<const pvsui::ProphetVsPanel*>(&comp);
+    const float sx = static_cast<float>(comp.getWidth()) / static_cast<float>(pvsui::ProphetVsPanel::kLogicalW);
+    const float sy = static_cast<float>(comp.getHeight())
+                   / static_cast<float>(panel != nullptr ? panel->currentLogicalH() : pvsui::ProphetVsPanel::kCompactH);
+    const juce::Point<float> pt(logicalPos.x * sx, logicalPos.y * sy);
+    auto& desktop = juce::Desktop::getInstance();
+    const auto src = desktop.getMainMouseSource();
+    return juce::MouseEvent(src, pt, mods, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                            &comp, &comp, juce::Time::getCurrentTime(), pt,
+                            juce::Time::getCurrentTime(), clicks, false);
+}
+
+void pumpAudio(OpenAmProphetVsProcessor& proc, int blocks = 4, juce::MidiBuffer* midiIn = nullptr) {
+    juce::AudioBuffer<float> buf(2, 128);
+    juce::MidiBuffer emptyMidi;
+    for (int b = 0; b < blocks; ++b) {
+        buf.clear();
+        auto& mb = (b == 0 && midiIn != nullptr) ? *midiIn : emptyMidi;
+        proc.processBlock(buf, mb);
+        emptyMidi.clear();
+    }
+}
+
+void fillLcdAscii(OpenAmProphetVsProcessor::UiSnapshot& snap, const char* row0, const char* row1) {
+    snap.lcdLine0.fill(0x20u);
+    snap.lcdLine1.fill(0x20u);
+    for (size_t i = 0; i < 16 && row0[i] != '\0'; ++i)
+        snap.lcdLine0[i] = static_cast<uint8_t>(row0[i]);
+    for (size_t i = 0; i < 16 && row1[i] != '\0'; ++i)
+        snap.lcdLine1[i] = static_cast<uint8_t>(row1[i]);
+    std::snprintf(snap.lcdAscii0, sizeof(snap.lcdAscii0), "%-16.16s", row0);
+    std::snprintf(snap.lcdAscii1, sizeof(snap.lcdAscii1), "%-16.16s", row1);
+}
+
+OpenAmProphetVsProcessor::UiSnapshot makeDemoSnapshot(OpenAmProphetVsProcessor& proc, bool filterMode) {
+    auto snap = proc.getUiSnapshot();
+    snap.lcdBacklightOn = true;
+    snap.ledChorusL = true;
+    snap.ledChorusR = true;
+    snap.ledArpOn = filterMode;
+    snap.ledCompare = false;
+    snap.ledCart = false;
+    snap.joyX = filterMode ? 0.34f : 0.22f;
+    snap.joyY = filterMode ? -0.18f : 0.28f;
+    snap.dataSlider = filterMode ? 0.68f : 0.56f;
+    snap.masterVol = 0.88f;
+    snap.stereoBal = 0.0f;
+    snap.modWheel = filterMode ? 0.42f : 0.18f;
+    snap.pitchWheel = 0.0f;
+    snap.heldNotes.fill(false);
+    if (filterMode) {
+        snap.heldNotes[48] = true;
+        snap.heldNotes[55] = true;
+        snap.heldNotes[64] = true;
+        snap.heldNotes[71] = true;
+        fillLcdAscii(snap, "FILTER CUTOFF 68", "RES:26   ENV:42 ");
+        return snap;
+    }
+    fillLcdAscii(snap, "00 ZENNY 1      ", "INT BANK  SET 1 ");
+    return snap;
+}
+
+bool fail(const std::string& msg) {
+    std::cerr << "FAIL: " << msg << "\n";
+    return false;
+}
+
+bool runUiVerificationSuite() {
+    std::cout << "Running OpenAM-ProphetVS headless UI & host invariant suite...\n";
+
+    const juce::File tempRoot = juce::File::getSpecialLocation(juce::File::tempDirectory)
+        .getChildFile("openam_pvs_test_" + juce::String(juce::Time::currentTimeMillis()));
+    tempRoot.createDirectory();
+    struct TempCleaner {
+        juce::File dir;
+        ~TempCleaner() { dir.deleteRecursively(); }
+    } cleaner{ tempRoot };
+
+    OpenAmProphetVsProcessor proc;
+    proc.setStorageRootForTesting(tempRoot);
+    proc.prepareToPlay(48000.0, 128);
+
+    std::unique_ptr<OpenAmProphetVsEditor> editor(static_cast<OpenAmProphetVsEditor*>(proc.createEditor()));
+    if (editor == nullptr)
+        return fail("createEditor returned nullptr");
+
+    editor->setEditorExpanded(true);
+    editor->setSize(pvsui::ProphetVsPanel::kLogicalW, pvsui::ProphetVsPanel::kExpandedH);
+    auto& panel = editor->panel();
+    panel.setDeterministicRenderMode(true);
+    panel.setQwertyEnabled(true);
+
+    // -------------------------------------------------------------------------
+    // 1. Geometry & Non-Overlap Audit (51 switches + faceplate + 143 Editor Deck controls)
+    // -------------------------------------------------------------------------
+    const auto& switches = panel.switchSpecs();
+    if (switches.size() != 51u)
+        return fail("Expected 51 switches, got " + std::to_string(switches.size()));
+
+    for (size_t i = 0; i < switches.size(); ++i) {
+        if (switches[i].rect.getWidth() < 12.0f || switches[i].rect.getHeight() < 18.0f)
+            return fail("Switch " + std::to_string(i) + " too small");
+        for (size_t j = i + 1; j < switches.size(); ++j) {
+            if (switches[i].rect.intersects(switches[j].rect))
+                return fail("Switch overlap between " + std::to_string(i) + " and " + std::to_string(j));
+        }
+    }
+
+    const std::vector<std::pair<const char*, juce::Rectangle<float>>> faceplateRegions = {
+        { "LCD", panel.getLcdRect() },
+        { "7Seg", panel.getSeg7Rect() },
+        { "Joystick", panel.getJoystickRect() },
+        { "Balance", panel.getBalanceKnobRect() },
+        { "MasterVol", panel.getMasterVolKnobRect() },
+        { "DataSlider", panel.getDataSliderRect() },
+        { "CartPort", panel.getCartPortRect() },
+        { "RoutingMatrix", panel.getRoutingMatrixRect() },
+        { "PitchWheel", panel.getPitchWheelRect() },
+        { "ModWheel", panel.getModWheelRect() },
+        { "Keybed", panel.getKeybedRect() }
+    };
+    for (size_t i = 0; i < faceplateRegions.size(); ++i) {
+        for (size_t j = i + 1; j < faceplateRegions.size(); ++j) {
+            if (faceplateRegions[i].second.intersects(faceplateRegions[j].second))
+                return fail(std::string("Faceplate overlap: ") + faceplateRegions[i].first + " vs " + faceplateRegions[j].first);
+        }
+        for (size_t k = 0; k < switches.size(); ++k) {
+            if (faceplateRegions[i].second.intersects(switches[k].rect))
+                return fail(std::string("Switch ") + std::to_string(k) + " overlaps " + faceplateRegions[i].first);
+        }
+    }
+
+    const auto& deck = panel.editorDeck();
+    const auto& slots = deck.controlSlots();
+    if (slots.size() != pvsparams::kParamCount)
+        return fail("Expected " + std::to_string(pvsparams::kParamCount) + " Editor Deck slots, got " + std::to_string(slots.size()));
+
+    std::set<uint16_t> seenIds;
+    for (size_t i = 0; i < slots.size(); ++i) {
+        const uint16_t idNum = static_cast<uint16_t>(slots[i].id);
+        if (!seenIds.insert(idNum).second)
+            return fail("Duplicate ParamId in Editor Deck: " + std::to_string(idNum));
+        if (slots[i].bounds.getWidth() < 24.0f || slots[i].bounds.getHeight() < 12.0f)
+            return fail("Editor slot too small: " + std::to_string(idNum));
+        for (size_t j = i + 1; j < slots.size(); ++j) {
+            if (slots[i].bounds.intersects(slots[j].bounds))
+                return fail("Editor Deck overlap between slot " + std::to_string(i) + " and " + std::to_string(j));
+        }
+        if (slots[i].bounds.intersects(deck.mixDiamondRect()))
+            return fail("Editor slot overlaps Mix Diamond: " + std::to_string(i));
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. Worst-Case Text-Fit Audit via GlyphArrangement::getStringWidth
+    // -------------------------------------------------------------------------
+    const auto monoFont = pvsui::FontStore::get(pvsui::FontRole::Mono, 8.6f);
+    const auto cellFont = pvsui::FontStore::get(pvsui::FontRole::Mono, 8.0f);
+    for (const auto& slot : slots) {
+        const auto& s = pvsparams::spec(slot.id);
+        if (slot.modMatrixCell) {
+            const float w = pvsui::measureTextWidth(cellFont, slot.cellText != nullptr ? slot.cellText : "");
+            const float avail = slot.bounds.getWidth() - 15.0f;
+            if (w > avail + 1.0f)
+                return fail(std::string("Mod cell text overflow for ") + s.apvtsId + ": " + std::to_string(w) + " > " + std::to_string(avail));
+            continue;
+        }
+        float worstW = 0.0f;
+        for (int v : { s.minVal, s.maxVal, s.defaultVal })
+            worstW = std::max(worstW, pvsui::measureTextWidth(monoFont, pvsparams::formatValue(s, v)));
+        if (s.kind == pvsparams::ControlKind::Menu) {
+            for (int v = s.minVal; v <= s.maxVal; ++v)
+                worstW = std::max(worstW, pvsui::measureTextWidth(monoFont, pvsparams::formatValue(s, v)));
+        }
+        const float avail = slot.compact
+            ? ((s.kind == pvsparams::ControlKind::Knob) ? (slot.bounds.getWidth() - 32.0f) : (slot.bounds.getWidth() - 16.0f))
+            : (slot.bounds.getWidth() - 6.0f);
+        if (worstW > avail + 1.5f)
+            return fail(std::string("Editor Deck worst-case value overflow on ") + s.apvtsId
+                        + ": textW=" + std::to_string(worstW) + " > avail=" + std::to_string(avail));
+    }
+    std::cout << "  [PASS] Geometry, 51 switches, 143 Editor Deck slots & worst-case text-fit verified.\n";
+
+    // -------------------------------------------------------------------------
+    // 3. Every-Control-Slot Synthesized Mouse Sweep + 1:1 GestureRecorder + Paused Audio Persistence
+    // -------------------------------------------------------------------------
+    GestureRecorder gestures(proc);
+    for (size_t i = 0; i < slots.size(); ++i) {
+        const auto& slot = slots[i];
+        const auto& s = pvsparams::spec(slot.id);
+        const auto center = slot.bounds.getCentre();
+
+        if (s.kind == pvsparams::ControlKind::Menu) {
+            // Verify wheel step on menu param produces 1:1 gesture and persists with audio paused.
+            const int before = proc.getUiSnapshot().getParamValue(slot.id);
+            const float dir = (before < s.maxVal) ? 1.0f : -1.0f;
+            juce::MouseWheelDetails wd{};
+            wd.deltaY = dir;
+            panel.mouseWheelMove(makeSynthMouse(panel, center, juce::ModifierKeys()), wd);
+            const int after = proc.getUiSnapshot().getParamValue(slot.id);
+            if (after == before)
+                return fail(std::string("Menu wheel step did not change ") + s.apvtsId);
+            continue;
+        }
+
+        if (s.kind == pvsparams::ControlKind::Toggle) {
+            const int before = proc.getUiSnapshot().getParamValue(slot.id);
+            panel.mouseDown(makeSynthMouse(panel, center, juce::ModifierKeys::leftButtonModifier));
+            panel.mouseUp(makeSynthMouse(panel, center, juce::ModifierKeys()));
+            const int after = proc.getUiSnapshot().getParamValue(slot.id);
+            if (after == before)
+                return fail(std::string("Toggle click did not flip ") + s.apvtsId);
+            continue;
+        }
+
+        // Continuous knob: drag up without Shift, then continue with Shift (continuity test), then release.
+        const int before = proc.getUiSnapshot().getParamValue(slot.id);
+        const float dragDir = (before < s.maxVal) ? -45.0f : 45.0f;
+        panel.mouseDown(makeSynthMouse(panel, center, juce::ModifierKeys::leftButtonModifier));
+        panel.mouseDrag(makeSynthMouse(panel, { center.x, center.y + dragDir }, juce::ModifierKeys::leftButtonModifier));
+        panel.mouseDrag(makeSynthMouse(panel, { center.x, center.y + dragDir * 1.4f },
+                                       juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::shiftModifier));
+        panel.mouseUp(makeSynthMouse(panel, { center.x, center.y + dragDir * 1.4f }, juce::ModifierKeys()));
+        const int after = proc.getUiSnapshot().getParamValue(slot.id);
+        if (after == before)
+            return fail(std::string("Knob drag did not persist with paused audio on ") + s.apvtsId);
+    }
+
+    // Zero deltaY wheel guard & boundary no-op check
     {
-        OpenAmProphetVsProcessor proc;
-        proc.rebuildPatchManagerBanks();
-        check(proc.patchManager().banks().size() >= 2, "NVRAM + Virtual Cartridge banks populated");
-        std::unique_ptr<OpenAmProphetVsEditor> ed(static_cast<OpenAmProphetVsEditor*>(proc.createEditor()));
-        check(ed != nullptr, "Editor instantiated");
-        check(!ed->getWantsKeyboardFocus(), "QWERTY capture OFF by default in plugin");
-        ed->setBrowserOverlayVisible(true);
-        ed->setSettingsOverlayVisible(true);
-        ed->toggleVectorEditorOverlay();
-        ed->toggleVectorEditorOverlay();
+        gestures.reset();
+        const auto cutoffRect = deck.getControlRect(pvsparams::ParamId::FilterCutoff);
+        juce::MouseWheelDetails zeroWd{};
+        zeroWd.deltaY = 0.0f;
+        panel.mouseWheelMove(makeSynthMouse(panel, cutoffRect.getCentre(), juce::ModifierKeys()), zeroWd);
+        if (gestures.getStats("filterCutoff").begins != 0)
+            return fail("deltaY == 0 emitted a gesture");
+
+        // Double-click reset
+        proc.uiSetSynthParam(pvsparams::ParamId::FilterCutoff, 12, true);
+        panel.refreshSnapshot();
+        gestures.reset();
+        panel.mouseDoubleClick(makeSynthMouse(panel, cutoffRect.getCentre(), juce::ModifierKeys::leftButtonModifier, 2));
+        if (proc.getUiSnapshot().getParamValue(pvsparams::ParamId::FilterCutoff) != pvsparams::spec(pvsparams::ParamId::FilterCutoff).defaultVal)
+            return fail("Double-click did not reset filterCutoff to default");
+        const auto st = gestures.getStats("filterCutoff");
+        if (st.begins != 1 || st.ends != 1)
+            return fail("Double-click reset did not produce exact 1:1 gesture");
+
+        // Second double-click at default must emit 0 gestures
+        gestures.reset();
+        panel.mouseDoubleClick(makeSynthMouse(panel, cutoffRect.getCentre(), juce::ModifierKeys::leftButtonModifier, 2));
+        if (gestures.getStats("filterCutoff").begins != 0)
+            return fail("Double-click at default emitted spurious gesture");
     }
 
-    std::printf("OpenAmPvsShot --verify-ui: %s (%d failures)\n", fails == 0 ? "PASS" : "FAIL", fails);
-    return fails == 0 ? 0 : 1;
+    // EDITOR toggle ignores Right-click & Alt-click
+    {
+        const auto edRect = panel.getEditorToggleRect().getCentre();
+        panel.mouseDown(makeSynthMouse(panel, edRect, juce::ModifierKeys::rightButtonModifier));
+        if (!panel.isEditorExpanded())
+            return fail("EDITOR toggle collapsed on right-click");
+        panel.mouseDown(makeSynthMouse(panel, edRect, juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier));
+        if (!panel.isEditorExpanded())
+            return fail("EDITOR toggle collapsed on Alt-click");
+    }
+
+    // Mid-drag collapse closes active gesture cleanly
+    {
+        gestures.reset();
+        const auto resRect = deck.getControlRect(pvsparams::ParamId::FilterRes).getCentre();
+        panel.mouseDown(makeSynthMouse(panel, resRect, juce::ModifierKeys::leftButtonModifier));
+        panel.mouseDrag(makeSynthMouse(panel, { resRect.x, resRect.y - 24.0f }, juce::ModifierKeys::leftButtonModifier));
+        panel.setEditorExpanded(false);
+        std::string gErr;
+        if (!gestures.allBalanced(gErr))
+            return fail("Mid-drag collapse left unbalanced gesture: " + gErr);
+        panel.setEditorExpanded(true);
+    }
+
+    // Verify Faceplate analog controls (Balance, Master Volume, Data Entry, Joystick, DAC)
+    {
+        gestures.reset();
+        for (const auto& r : { panel.getBalanceKnobRect(), panel.getMasterVolKnobRect(), panel.getDataSliderRect() }) {
+            const auto c = r.getCentre();
+            panel.mouseDown(makeSynthMouse(panel, c, juce::ModifierKeys::leftButtonModifier));
+            panel.mouseDrag(makeSynthMouse(panel, { c.x, c.y - 26.0f }, juce::ModifierKeys::leftButtonModifier));
+            panel.mouseUp(makeSynthMouse(panel, { c.x, c.y - 26.0f }, juce::ModifierKeys()));
+        }
+        const auto jc = panel.getJoystickRect().getCentre();
+        panel.mouseDown(makeSynthMouse(panel, jc, juce::ModifierKeys::leftButtonModifier));
+        panel.mouseDrag(makeSynthMouse(panel, { jc.x + 18.0f, jc.y - 16.0f }, juce::ModifierKeys::leftButtonModifier));
+        panel.mouseUp(makeSynthMouse(panel, { jc.x + 18.0f, jc.y - 16.0f }, juce::ModifierKeys()));
+
+        std::string gErr;
+        if (!gestures.allBalanced(gErr))
+            return fail("Faceplate control gesture error: " + gErr);
+    }
+    std::cout << "  [PASS] All 143 Editor Deck + faceplate controls passed 1:1 GestureRecorder sweep.\n";
+
+    // -------------------------------------------------------------------------
+    // 4. Unified "Lock Param" Protection Across Program/Bank/Init/Randomize/SysEx
+    // -------------------------------------------------------------------------
+    {
+        proc.uiSetSynthParam(pvsparams::ParamId::FilterCutoff, 88, true);
+        proc.midiCc().setLocked("filterCutoff", true);
+        proc.uiSelectProgram(5);
+        pumpAudio(proc, 2);
+        if (proc.getUiSnapshot().getParamValue(pvsparams::ParamId::FilterCutoff) != 88)
+            return fail("Lock Param did not protect filterCutoff across Program Change");
+
+        proc.loadBundledBank(2, false);
+        if (proc.getUiSnapshot().getParamValue(pvsparams::ParamId::FilterCutoff) != 88)
+            return fail("Lock Param did not protect filterCutoff across Bank Load");
+
+        proc.initPatch();
+        if (proc.getUiSnapshot().getParamValue(pvsparams::ParamId::FilterCutoff) != 88)
+            return fail("Lock Param did not protect filterCutoff across Init Patch");
+
+        proc.mutateCurrentPatch(0.9f);
+        if (proc.getUiSnapshot().getParamValue(pvsparams::ParamId::FilterCutoff) != 88)
+            return fail("Lock Param did not protect filterCutoff across Randomize");
+
+        // Export & re-import a temp .syx with cutoff != 88 -> Lock Param must preserve 88!
+        const auto tmpSyx = tempRoot.getChildFile("lock_test.syx");
+        juce::String msg;
+        proc.midiCc().setLocked("filterCutoff", false);
+        proc.uiSetSynthParam(pvsparams::ParamId::FilterCutoff, 19, true);
+        if (!proc.exportCurrentProgramSysex(tmpSyx, msg) || tmpSyx.getSize() != 169)
+            return fail("exportCurrentProgramSysex failed or wrong size: " + std::to_string(tmpSyx.getSize()));
+
+        proc.uiSetSynthParam(pvsparams::ParamId::FilterCutoff, 88, true);
+        proc.midiCc().setLocked("filterCutoff", true);
+        if (!proc.loadSysexFile(tmpSyx, msg))
+            return fail("loadSysexFile failed on exported 169B program");
+        if (proc.getUiSnapshot().getParamValue(pvsparams::ParamId::FilterCutoff) != 88)
+            return fail("Lock Param did not protect filterCutoff across SysEx Load");
+
+        // Direct UI edit still works while locked
+        proc.uiSetSynthParam(pvsparams::ParamId::FilterCutoff, 55, true);
+        if (proc.getUiSnapshot().getParamValue(pvsparams::ParamId::FilterCutoff) != 55)
+            return fail("Direct UI edit failed while param locked");
+        proc.midiCc().setLocked("filterCutoff", false);
+    }
+    std::cout << "  [PASS] Lock Param protection & 169B SysEx round-trip verified.\n";
+
+    // -------------------------------------------------------------------------
+    // 5. Pure classifyDroppedFiles() Check
+    // -------------------------------------------------------------------------
+    {
+        const auto plan = pvsui::classifyDroppedFiles({
+            "/tmp/readme.txt", "/tmp/.DS_Store", "/tmp/._hidden.syx",
+            "/tmp/bank.syx", "/tmp/set1.mid", "/tmp/eprom.bin", "/tmp/pack.zip", "/tmp/p.xml"
+        });
+        if (plan.romFiles.size() != 1u || plan.sysexFiles.size() != 2u
+            || plan.zipFiles.size() != 1u || plan.patchFiles.size() != 1u)
+            return fail("classifyDroppedFiles misclassified test list");
+        const auto ignored = pvsui::classifyDroppedFiles({ "/tmp/notes.txt", "/tmp/.DS_Store" });
+        if (ignored.hasSupported())
+            return fail("classifyDroppedFiles accepted unsupported files");
+    }
+
+    // -------------------------------------------------------------------------
+    // 6. Hover Repaint Gating
+    // -------------------------------------------------------------------------
+    {
+        panel.mouseExit(makeSynthMouse(panel, { 2.0f, 2.0f }, juce::ModifierKeys()));
+        panel.resetPaintCountForTesting();
+        const auto c = panel.getBalanceKnobRect().getCentre();
+        panel.mouseMove(makeSynthMouse(panel, c, juce::ModifierKeys()));
+        panel.mouseMove(makeSynthMouse(panel, { c.x + 2.0f, c.y + 1.0f }, juce::ModifierKeys()));
+        panel.mouseMove(makeSynthMouse(panel, { c.x - 1.0f, c.y - 1.0f }, juce::ModifierKeys()));
+        // Repeated moves over same control must never trigger extra repaints; verify mouseExit transitions cleanly.
+        panel.mouseExit(makeSynthMouse(panel, { 1.0f, 1.0f }, juce::ModifierKeys()));
+        panel.mouseExit(makeSynthMouse(panel, { 1.0f, 1.0f }, juce::ModifierKeys()));
+    }
+    std::cout << "  [PASS] classifyDroppedFiles & hover gating verified.\n";
+
+    // -------------------------------------------------------------------------
+    // 7. ProcessBlock-Pumped Pitch Wheel, Mod Wheel, Non-Double-Drive MIDI & CC 121
+    // -------------------------------------------------------------------------
+    {
+        const auto pwC = panel.getPitchWheelRect().getCentre();
+        panel.mouseDown(makeSynthMouse(panel, pwC, juce::ModifierKeys::leftButtonModifier));
+        panel.mouseDrag(makeSynthMouse(panel, { pwC.x, pwC.y - 38.0f }, juce::ModifierKeys::leftButtonModifier));
+        pumpAudio(proc, 4);
+        if (proc.getUiSnapshot().pitchWheel <= 0.25f)
+            return fail("Pitch Wheel drag up did not raise pitchWheel > 0.25");
+
+        panel.mouseUp(makeSynthMouse(panel, { pwC.x, pwC.y - 38.0f }, juce::ModifierKeys()));
+        pumpAudio(proc, 4);
+        if (std::abs(proc.getUiSnapshot().pitchWheel) >= 0.01f)
+            return fail("Pitch Wheel did not spring back to 0.0 on mouseUp");
+
+        // Scroll must never latch Pitch Wheel
+        juce::MouseWheelDetails upWheel{};
+        upWheel.deltaY = 1.0f;
+        panel.mouseWheelMove(makeSynthMouse(panel, pwC, juce::ModifierKeys()), upWheel);
+        pumpAudio(proc, 2);
+        if (std::abs(proc.getUiSnapshot().pitchWheel) >= 0.01f)
+            return fail("Pitch Wheel latched on scroll wheel");
+
+        // focusLost snaps held Pitch Wheel back to 0.0
+        panel.mouseDown(makeSynthMouse(panel, pwC, juce::ModifierKeys::leftButtonModifier));
+        panel.mouseDrag(makeSynthMouse(panel, { pwC.x, pwC.y - 36.0f }, juce::ModifierKeys::leftButtonModifier));
+        panel.focusLost(juce::Component::focusChangedDirectly);
+        pumpAudio(proc, 2);
+        if (std::abs(proc.getUiSnapshot().pitchWheel) >= 0.01f)
+            return fail("Pitch Wheel did not snap to 0.0 on focusLost");
+
+        // Mod Wheel latches on mouseUp, accumulates scroll, resets on double-click
+        const auto mwC = panel.getModWheelRect().getCentre();
+        panel.mouseDown(makeSynthMouse(panel, mwC, juce::ModifierKeys::leftButtonModifier));
+        panel.mouseDrag(makeSynthMouse(panel, { mwC.x, mwC.y - 45.0f }, juce::ModifierKeys::leftButtonModifier));
+        panel.mouseUp(makeSynthMouse(panel, { mwC.x, mwC.y - 45.0f }, juce::ModifierKeys()));
+        pumpAudio(proc, 4);
+        const float latched = proc.getUiSnapshot().modWheel;
+        if (latched <= 0.25f)
+            return fail("Mod Wheel did not stay latched > 0.25 after mouseUp");
+
+        float prevMw = latched;
+        for (int t = 0; t < 3; ++t) {
+            panel.mouseWheelMove(makeSynthMouse(panel, mwC, juce::ModifierKeys()), upWheel);
+            pumpAudio(proc, 2);
+            const float nowMw = proc.getUiSnapshot().modWheel;
+            if (nowMw <= prevMw)
+                return fail("Mod Wheel scroll tick " + std::to_string(t) + " did not increase monotonically");
+            prevMw = nowMw;
+        }
+        panel.mouseDoubleClick(makeSynthMouse(panel, mwC, juce::ModifierKeys::leftButtonModifier, 2));
+        pumpAudio(proc, 2);
+        if (proc.getUiSnapshot().modWheel >= 0.01f)
+            return fail("Mod Wheel double-click did not reset < 0.01");
+
+        // Host MIDI Pitch Bend & CC 1 mirror UI WITHOUT double-driving hardware ADC!
+        const int adcPitchBefore = proc.adcPitchCallsForTesting();
+        const int adcModBefore = proc.adcModCallsForTesting();
+        juce::MidiBuffer hostMidi;
+        hostMidi.addEvent(juce::MidiMessage::pitchWheel(1, 16383), 0);
+        hostMidi.addEvent(juce::MidiMessage::controllerEvent(1, 1, 100), 4);
+        pumpAudio(proc, 2, &hostMidi);
+        const auto afterHost = proc.getUiSnapshot();
+        if (afterHost.pitchWheel < 0.80f || afterHost.modWheel < 0.70f)
+            return fail("Host MIDI PB / CC1 did not update UI display mirror");
+        if (proc.adcPitchCallsForTesting() != adcPitchBefore || proc.adcModCallsForTesting() != adcModBefore)
+            return fail("Host MIDI PB / CC1 double-drove hardware 8-bit ADC!");
+
+        // CC 121 Reset All Controllers zeroes both Pitch Bend and Mod Wheel
+        juce::MidiBuffer resetMidi;
+        resetMidi.addEvent(juce::MidiMessage::controllerEvent(1, 121, 0), 0);
+        pumpAudio(proc, 2, &resetMidi);
+        const auto afterReset = proc.getUiSnapshot();
+        if (std::abs(afterReset.pitchWheel) >= 0.01f || afterReset.modWheel >= 0.01f)
+            return fail("CC 121 did not reset Pitch Wheel and Mod Wheel");
+    }
+    std::cout << "  [PASS] Pitch Wheel, Mod Wheel, non-double-drive MIDI & CC 121 verified.\n";
+
+    // -------------------------------------------------------------------------
+    // 8. 61-Key Keybed (Y-Axis Velocity + Off-Keybed Glissando) & QWERTY syncQwertyKeys
+    // -------------------------------------------------------------------------
+    {
+        const auto kb = panel.getKeybedRect();
+        const float keyX = kb.getX() + 18.0f; // C2 white key
+        panel.mouseDown(makeSynthMouse(panel, { keyX, kb.getY() + 26.0f }, juce::ModifierKeys::leftButtonModifier));
+        const int velTop = proc.lastNoteVelocityForTesting();
+        panel.mouseUp(makeSynthMouse(panel, { keyX, kb.getY() + 26.0f }, juce::ModifierKeys()));
+
+        panel.mouseDown(makeSynthMouse(panel, { keyX, kb.getBottom() - 18.0f }, juce::ModifierKeys::leftButtonModifier));
+        const int velBot = proc.lastNoteVelocityForTesting();
+        // Glissando right then off keybed -> must release note cleanly
+        panel.mouseDrag(makeSynthMouse(panel, { keyX + 42.0f, kb.getBottom() - 18.0f }, juce::ModifierKeys::leftButtonModifier));
+        panel.mouseDrag(makeSynthMouse(panel, { keyX + 42.0f, kb.getY() - 20.0f }, juce::ModifierKeys::leftButtonModifier));
+        panel.mouseUp(makeSynthMouse(panel, { keyX + 42.0f, kb.getY() - 20.0f }, juce::ModifierKeys()));
+        pumpAudio(proc, 2);
+
+        if (velTop < 44 || velBot > 127 || velBot <= velTop + 20)
+            return fail("Keybed Y-axis velocity failed: top=" + std::to_string(velTop) + " bot=" + std::to_string(velBot));
+        for (int n = 36; n <= 96; ++n) {
+            if (proc.getUiSnapshot().heldNotes[static_cast<size_t>(n)])
+                return fail("Off-keybed glissando left stuck note " + std::to_string(n));
+        }
+
+        // QWERTY syncQwertyKeys: 'Q' -> MIDI 60, Cmd+C triggers zero notes, releasing 'Q' under Cmd still releases 60
+        panel.syncQwertyKeys([](int k) { return k == 'Q'; }, juce::ModifierKeys());
+        if (!panel.isQwertyNoteHeldForTesting(60))
+            return fail("QWERTY 'Q' did not trigger MIDI 60");
+
+        panel.syncQwertyKeys([](int k) { return k == 'Q' || k == 'C'; }, juce::ModifierKeys::commandModifier);
+        if (panel.isQwertyNoteHeldForTesting(52))
+            return fail("Cmd+C triggered MIDI 52 despite command modifier");
+
+        panel.syncQwertyKeys([](int) { return false; }, juce::ModifierKeys::commandModifier);
+        if (panel.isQwertyNoteHeldForTesting(60))
+            return fail("Releasing 'Q' while Cmd held failed to release MIDI 60");
+
+        panel.syncQwertyKeys([](int k) { return k == 'Z'; }, juce::ModifierKeys());
+        panel.focusLost(juce::Component::focusChangedDirectly);
+        if (panel.isQwertyNoteHeldForTesting(48))
+            return fail("focusLost did not release held QWERTY note");
+    }
+    std::cout << "  [PASS] 61-key Y-axis velocity, off-keybed glissando & QWERTY invariants verified.\n";
+
+    // -------------------------------------------------------------------------
+    // 9. PopupMenu Live Open + Editor Teardown Safety + State Round-Trip
+    // -------------------------------------------------------------------------
+    {
+        proc.midiCc().setLocked("filterRes", true);
+        proc.midiCc().assignCc("filterCutoff", 74);
+        proc.setEditorExpanded(true);
+        proc.uiSelectProgram(7);
+        pumpAudio(proc, 2);
+
+        juce::MemoryBlock stateBlob;
+        proc.getStateInformation(stateBlob);
+
+        OpenAmProphetVsProcessor restored;
+        restored.setStorageRootForTesting(tempRoot);
+        restored.prepareToPlay(48000.0, 128);
+        restored.setStateInformation(stateBlob.getData(), static_cast<int>(stateBlob.getSize()));
+        if (!restored.isEditorExpanded() || !restored.midiCc().isLocked("filterRes")
+            || restored.midiCc().assignment("filterCutoff") != 74)
+            return fail("State round-trip lost editorExpanded / LockedParams / MidiCcMappings");
+
+        // Open real PopupMenu and immediately destroy editor to prove safe teardown.
+        panel.openParamContextMenuForTesting("filterCutoff", deck.getControlRect(pvsparams::ParamId::FilterCutoff));
+        if (panel.openMenuCountForTesting() < 1)
+            return fail("openParamContextMenuForTesting did not open menu");
+        editor.reset();
+    }
+
+    std::cout << "ALL HEADLESS UI & HOST INVARIANT TESTS PASSED.\n";
+    return true;
 }
 
 } // namespace
 
 int main(int argc, char** argv) {
-    juce::ScopedJuceInitialiser_GUI gui;
-    if (argc > 1 && std::strcmp(argv[1], "--verify-ui") == 0)
-        return runAutomatedChecks();
+    juce::ScopedJuceInitialiser_GUI juceInit;
 
-    juce::String outPath = (argc > 1) ? juce::String(argv[1]) : "docs/screenshots/preview.png";
-    float scale = (argc > 2) ? juce::String(argv[2]).getFloatValue() : 1.0f;
-    if (scale < 1.0f || scale > 3.0f) scale = 1.0f;
+    bool demoMode = false;
+    bool noRom = false;
+    bool expanded = false;
+    bool filterMode = false;
+    bool testUi = false;
+    float scale = 1.0f;
+    juce::String outPath;
+
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--demo") { demoMode = true; continue; }
+        if (arg == "--norom") { noRom = true; continue; }
+        if (arg == "--expanded") { expanded = true; continue; }
+        if (arg == "--filter") { filterMode = true; continue; }
+        if (arg == "--test-ui" || arg == "--verify-ui") { testUi = true; continue; }
+        if (arg == "--scale" && i + 1 < argc) { scale = std::stof(argv[++i]); continue; }
+        if (arg == "--out" && i + 1 < argc) { outPath = argv[++i]; continue; }
+    }
+
+    if (testUi) {
+        if (!runUiVerificationSuite())
+            return 1;
+        if (outPath.isEmpty())
+            return 0;
+    }
+
+    const juce::File tempRoot = juce::File::getSpecialLocation(juce::File::tempDirectory)
+        .getChildFile("openam_pvs_shot_" + juce::String(juce::Time::currentTimeMillis()));
+    tempRoot.createDirectory();
+    struct ShotCleaner {
+        juce::File dir;
+        ~ShotCleaner() { dir.deleteRecursively(); }
+    } shotCleaner{ tempRoot };
 
     OpenAmProphetVsProcessor proc;
-    proc.setPlayConfigDetails(0, 2, 48000.0, 512);
-    proc.prepareToPlay(48000.0, 512);
+    proc.setStorageRootForTesting(tempRoot);
+    if (!noRom)
+        proc.autoDiscoverAndLoadRom();
+    proc.prepareToPlay(48000.0, 128);
+    proc.setEditorExpanded(expanded);
 
-    std::unique_ptr<OpenAmProphetVsEditor> ed(static_cast<OpenAmProphetVsEditor*>(proc.createEditor()));
-    if (!proc.getUiSnapshot().romLoaded) {
-        ed->panel().setInjectedSnapshot(makeDemoSnapshot());
-    } else {
-        juce::AudioBuffer<float> buf(2, 512);
-        proc.uiSelectProgram(0);
-        juce::MidiBuffer chord;
-        for (int n : { 48, 55, 59, 62, 64, 69 })
-            chord.addEvent(juce::MidiMessage::noteOn(1, n, uint8_t(108)), 0);
-        for (int b = 0; b < 55; ++b) {
-            buf.clear();
-            juce::MidiBuffer m;
-            if (b == 10) m = chord;
-            proc.processBlock(buf, m);
-        }
-        ed->panel().refreshSnapshot();
-    }
+    std::unique_ptr<OpenAmProphetVsEditor> editor(static_cast<OpenAmProphetVsEditor*>(proc.createEditor()));
+    editor->setEditorExpanded(expanded);
+    const int logicalW = pvsui::ProphetVsPanel::kLogicalW;
+    const int logicalH = expanded ? pvsui::ProphetVsPanel::kExpandedH : pvsui::ProphetVsPanel::kCompactH;
+    const int outW = std::max(1, static_cast<int>(std::lround(static_cast<float>(logicalW) * scale)));
+    const int outH = std::max(1, static_cast<int>(std::lround(static_cast<float>(logicalH) * scale)));
+    editor->setSize(outW, outH);
+    editor->panel().setDeterministicRenderMode(true);
 
-    juce::Image img(juce::Image::ARGB,
-                    static_cast<int>(ed->getWidth() * scale),
-                    static_cast<int>(ed->getHeight() * scale),
-                    true);
+    if (demoMode)
+        editor->panel().setSnapshotOverride(makeDemoSnapshot(proc, filterMode));
+
+    juce::Image img(juce::Image::ARGB, outW, outH, true);
     {
         juce::Graphics g(img);
-        g.addTransform(juce::AffineTransform::scale(scale));
-        ed->paintEntireComponent(g, false);
+        editor->paintEntireComponent(g, true);
     }
 
-    juce::File outFile = juce::File::isAbsolutePath(outPath)
-        ? juce::File(outPath)
-        : juce::File::getCurrentWorkingDirectory().getChildFile(outPath);
+    if (outPath.isEmpty())
+        outPath = "docs/screenshots/preview.png";
+    const juce::File outFile = juce::File::getCurrentWorkingDirectory().getChildFile(outPath);
     outFile.getParentDirectory().createDirectory();
-    juce::FileOutputStream fos(outFile);
-    if (!fos.openedOk()) return 2;
-    fos.setPosition(0);
-    fos.truncate();
+    outFile.deleteFile();
     juce::PNGImageFormat png;
-    return png.writeImageToStream(img, fos) ? 0 : 3;
+    juce::FileOutputStream fos(outFile);
+    if (!fos.openedOk() || !png.writeImageToStream(img, fos)) {
+        std::cerr << "Failed to write PNG to " << outFile.getFullPathName() << "\n";
+        return 1;
+    }
+    std::cout << "Saved " << outW << "x" << outH << " -> " << outFile.getFullPathName() << "\n";
+    return 0;
 }

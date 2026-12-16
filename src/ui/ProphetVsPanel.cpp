@@ -1,6 +1,5 @@
 #include "ProphetVsPanel.h"
 #include "Hd44780Font5x7.h"
-#include "PvsFontData.h"
 #include <algorithm>
 #include <cmath>
 
@@ -8,1795 +7,2985 @@ namespace pvsui {
 
 namespace {
 
-// 1986 Sequential Circuits Prophet VS Palette
-const juce::Colour kBgDeep       (0xFF0E1015);
-const juce::Colour kChassisTop   (0xFF1F232C);
-const juce::Colour kChassisBot   (0xFF151820);
-const juce::Colour kModuleFill   (0xFF171B23);
-const juce::Colour kModuleBorder (0xFF2D3444);
-const juce::Colour kCyan         (0xFF36DCED);
-const juce::Colour kCyanDim      (0xFF1B5B66);
-const juce::Colour kIceBlue      (0xFF79BFE8);
-const juce::Colour kAmber        (0xFFF3B54A);
-const juce::Colour kCrimson      (0xFFE83A44);
-const juce::Colour kVfdLit       (0xFF5DFFD3);
-const juce::Colour kVfdGlow      (0xFF25C49E);
-const juce::Colour kVfdGhost     (0xFF0E2924);
-const juce::Colour kTextBright   (0xFFEAF0F6);
-const juce::Colour kTextMuted    (0xFF8B96A8);
+// Authentic 7-segment bitmasks: bit0=a, bit1=b, bit2=c, bit3=d, bit4=e, bit5=f, bit6=g.
+constexpr uint8_t kSeg7Mask[10] = {
+    0x3Fu, // 0
+    0x06u, // 1
+    0x5Bu, // 2
+    0x4Fu, // 3
+    0x66u, // 4
+    0x6Du, // 5
+    0x7Du, // 6
+    0x07u, // 7
+    0x7Fu, // 8
+    0x6Fu  // 9
+};
 
-bool isBlackKey(int note) {
-    int m = note % 12;
-    return m == 1 || m == 3 || m == 6 || m == 8 || m == 10;
-}
+// Authentic asymmetrical black-key horizontal offsets per pitch class (from OpenAM-SP).
+constexpr float kBlackKeyShift[12] = {
+    0.0f, -0.14f, 0.0f,  0.14f, 0.0f,
+    0.0f, -0.16f, 0.0f,  0.00f, 0.0f,  0.16f, 0.0f
+};
 
-void drawScrew(juce::Graphics& g, float cx, float cy, float r) {
-    juce::ColourGradient grad(juce::Colour(0xFF4B5260), cx - r * 0.5f, cy - r * 0.5f,
-                              juce::Colour(0xFF181B22), cx + r * 0.6f, cy + r * 0.6f, true);
-    g.setGradientFill(grad);
-    g.fillEllipse(cx - r, cy - r, r * 2.0f, r * 2.0f);
-    g.setColour(juce::Colour(0xFF090B0E));
-    g.drawEllipse(cx - r, cy - r, r * 2.0f, r * 2.0f, 0.9f);
-    g.setColour(juce::Colour(0xFF121419));
-    g.drawLine(cx - r * 0.55f, cy - r * 0.25f, cx + r * 0.55f, cy + r * 0.25f, 1.2f);
-    g.setColour(juce::Colour(0x38FFFFFF));
-    g.drawLine(cx - r * 0.5f, cy - r * 0.35f, cx + r * 0.5f, cy + r * 0.15f, 0.6f);
-}
+// 25-key 1:1 QWERTY map (C3..C5, MIDI 48..72; comma intentionally omitted to avoid duplicate C4).
+struct QwertyKeyEntry {
+    int keyCode;
+    int midiNote;
+};
 
-void drawLedJewel(juce::Graphics& g, float cx, float cy, float r, bool on, juce::Colour litCol) {
-    // Dark metal bezel ring
-    g.setColour(juce::Colour(0xFF090A0D));
-    g.fillEllipse(cx - r - 1.3f, cy - r - 1.3f, (r + 1.3f) * 2.0f, (r + 1.3f) * 2.0f);
-    g.setColour(juce::Colour(0xFF39404F));
-    g.drawEllipse(cx - r - 1.1f, cy - r - 1.1f, (r + 1.1f) * 2.0f, (r + 1.1f) * 2.0f, 0.7f);
+constexpr QwertyKeyEntry kQwertyMap[25] = {
+    { 'Z', 48 }, { 'S', 49 }, { 'X', 50 }, { 'D', 51 }, { 'C', 52 },
+    { 'V', 53 }, { 'G', 54 }, { 'B', 55 }, { 'H', 56 }, { 'N', 57 },
+    { 'J', 58 }, { 'M', 59 },
+    { 'Q', 60 }, { '2', 61 }, { 'W', 62 }, { '3', 63 }, { 'E', 64 },
+    { 'R', 65 }, { '5', 66 }, { 'T', 67 }, { '6', 68 }, { 'Y', 69 },
+    { '7', 70 }, { 'U', 71 }, { 'I', 72 }
+};
 
-    if (on) {
-        // Soft optical bloom halo
-        juce::ColourGradient halo(litCol.withAlpha(0.55f), cx, cy,
-                                  litCol.withAlpha(0.0f), cx + r * 3.1f, cy + r * 3.1f, true);
-        g.setGradientFill(halo);
-        g.fillEllipse(cx - r * 3.0f, cy - r * 3.0f, r * 6.0f, r * 6.0f);
+// 28 exact intersection dots on the 1986 Prophet VS 7x7 Modulation/Control Routing chart.
+// Columns: 0=Freq, 1=Filter, 2=Mix, 3=LFO, 4=Amp, 5=Pan, 6=Chorus.
+constexpr bool kRoutingDotExists[7][7] = {
+    { true,  true,  true,  true,  false, true,  false }, // LFO 1 (5)
+    { true,  true,  true,  true,  false, true,  false }, // LFO 2 (5)
+    { true,  true,  true,  true,  true,  true,  true  }, // Pressure (7)
+    { false, true,  true,  false, true,  true,  false }, // Velocity (4)
+    { false, true,  true,  false, false, true,  false }, // Keyboard (3)
+    { true,  false, false, false, false, true,  false }, // Filter Env (2)
+    { false, false, false, true,  false, false, true  }  // Mod Wheel (2)
+};
 
-        juce::ColourGradient core(juce::Colours::white.interpolatedWith(litCol, 0.35f),
-                                  cx - r * 0.25f, cy - r * 0.25f,
-                                  litCol.darker(0.35f), cx + r, cy + r, true);
-        g.setGradientFill(core);
-        g.fillEllipse(cx - r, cy - r, r * 2.0f, r * 2.0f);
-    } else {
-        juce::ColourGradient offGrad(litCol.darker(0.82f), cx - r * 0.3f, cy - r * 0.3f,
-                                     juce::Colour(0xFF140D0E), cx + r, cy + r, true);
-        g.setGradientFill(offGrad);
-        g.fillEllipse(cx - r, cy - r, r * 2.0f, r * 2.0f);
-        g.setColour(juce::Colour(0x28FFFFFF));
-        g.fillEllipse(cx - r * 0.45f, cy - r * 0.5f, r * 0.5f, r * 0.35f);
+constexpr int kTopActionCount = 11;
+// Indices for right-side studio utility bar buttons.
+enum TopAction : int {
+    ActLoadRom = 0,
+    ActImportSyx,
+    ActSaveSyx,
+    ActDacMode,
+    ActVector,
+    ActAbA,
+    ActAbB,
+    ActUndo,
+    ActRedo,
+    ActSettings,
+    ActPanic
+};
+
+uint64_t hashVisualSnapshot(const OpenAmProphetVsProcessor::UiSnapshot& s,
+                            bool expanded, bool deterministic) noexcept {
+    uint64_t h = 14695981039346656037ull;
+    auto mix = [&h](uint64_t v) {
+        h ^= v;
+        h *= 1099511628211ull;
+    };
+    mix(static_cast<uint64_t>(s.romLoaded ? 1 : 0));
+    mix(static_cast<uint64_t>(s.currentProgram));
+    mix(static_cast<uint64_t>(s.activeBankIdx));
+    mix(static_cast<uint64_t>(s.activeCartBankIdx));
+    mix(static_cast<uint64_t>(s.segLeft * 10 + s.segRight));
+    mix(static_cast<uint64_t>(s.lcdBacklightOn ? 1 : 0));
+    mix(static_cast<uint64_t>(s.lcdCursorOn ? (s.lcdCursorRow * 32 + s.lcdCursorCol + 1) : 0));
+    uint64_t ledBits = 0;
+    ledBits |= (s.ledSplit ? 1ull : 0ull) << 0u;
+    ledBits |= (s.ledDouble ? 1ull : 0ull) << 1u;
+    ledBits |= (s.ledWrite ? 1ull : 0ull) << 2u;
+    ledBits |= (s.ledChorusL ? 1ull : 0ull) << 3u;
+    ledBits |= (s.ledChorusR ? 1ull : 0ull) << 4u;
+    ledBits |= (s.ledCart ? 1ull : 0ull) << 5u;
+    ledBits |= (s.ledArpHold ? 1ull : 0ull) << 6u;
+    ledBits |= (s.ledArpOn ? 1ull : 0ull) << 7u;
+    ledBits |= (s.ledCompare ? 1ull : 0ull) << 8u;
+    ledBits |= (s.ledWaveform ? 1ull : 0ull) << 9u;
+    ledBits |= (s.authenticDac ? 1ull : 0ull) << 10u;
+    ledBits |= (expanded ? 1ull : 0ull) << 11u;
+    mix(ledBits);
+    for (uint8_t c : s.lcdLine0) mix(c);
+    for (uint8_t c : s.lcdLine1) mix(c);
+    for (uint8_t b : s.editRam) mix(b);
+    mix(static_cast<uint64_t>(std::lround(s.joyX * 1000.0f)));
+    mix(static_cast<uint64_t>(std::lround(s.joyY * 1000.0f)));
+    mix(static_cast<uint64_t>(std::lround(s.pitchWheel * 1000.0f)));
+    mix(static_cast<uint64_t>(std::lround(s.modWheel * 1000.0f)));
+    mix(static_cast<uint64_t>(std::lround(s.dataSlider * 1000.0f)));
+    mix(static_cast<uint64_t>(std::lround(s.masterVol * 1000.0f)));
+    mix(static_cast<uint64_t>(std::lround(s.stereoBal * 1000.0f)));
+    for (int n = 36; n <= 96; ++n) {
+        if (s.heldNotes[static_cast<size_t>(n)])
+            mix(static_cast<uint64_t>(n + 1000));
     }
+    if (!deterministic) {
+        mix(static_cast<uint64_t>(std::lround(s.peakL * 200.0f)));
+        mix(static_cast<uint64_t>(std::lround(s.peakR * 200.0f)));
+        mix(static_cast<uint64_t>(s.activeVoiceMask));
+    }
+    return h;
 }
 
-void drawBeveledSevenSeg(juce::Graphics& g, juce::Rectangle<float> r, int digit,
-                         juce::Colour lit, juce::Colour ghost) {
-    // Classic slanted 7-segment LED polygon renderer
-    static constexpr uint8_t kSegs[16] = {
-        0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07,
-        0x7F, 0x6F, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
-    };
-    uint8_t mask = (digit >= 0 && digit < 16) ? kSegs[digit] : 0;
-
-    const float x = r.getX(), y = r.getY(), w = r.getWidth(), h = r.getHeight();
-    const float t = std::max(2.6f, w * 0.145f);
-    const float slant = 2.6f; // subtle hardware italic lean
-    const float halfH = h * 0.5f;
-
-    auto pt = [&](float px, float py) -> juce::Point<float> {
-        float tNorm = 1.0f - (py - y) / h;
-        return { px + (tNorm - 0.5f) * slant, py };
-    };
-
-    auto drawHoriz = [&](bool on, float yMid) {
-        juce::Path p;
-        float x0 = x + t * 0.85f, x1 = x + w - t * 0.85f;
-        float ht = t * 0.5f;
-        p.startNewSubPath(pt(x0, yMid));
-        p.lineTo(pt(x0 + ht, yMid - ht));
-        p.lineTo(pt(x1 - ht, yMid - ht));
-        p.lineTo(pt(x1, yMid));
-        p.lineTo(pt(x1 - ht, yMid + ht));
-        p.lineTo(pt(x0 + ht, yMid + ht));
-        p.closeSubPath();
-        if (on) {
-            g.setColour(lit.withAlpha(0.24f));
-            g.strokePath(p, juce::PathStrokeType(4.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-            g.setColour(lit);
-        } else {
-            g.setColour(ghost);
-        }
-        g.fillPath(p);
-    };
-
-    auto drawVert = [&](bool on, float xMid, float y0, float y1) {
-        juce::Path p;
-        float ht = t * 0.5f;
-        float ya = y0 + t * 0.55f, yb = y1 - t * 0.55f;
-        p.startNewSubPath(pt(xMid, ya));
-        p.lineTo(pt(xMid + ht, ya + ht));
-        p.lineTo(pt(xMid + ht, yb - ht));
-        p.lineTo(pt(xMid, yb));
-        p.lineTo(pt(xMid - ht, yb - ht));
-        p.lineTo(pt(xMid - ht, ya + ht));
-        p.closeSubPath();
-        if (on) {
-            g.setColour(lit.withAlpha(0.24f));
-            g.strokePath(p, juce::PathStrokeType(4.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-            g.setColour(lit);
-        } else {
-            g.setColour(ghost);
-        }
-        g.fillPath(p);
-    };
-
-    drawHoriz((mask & 0x01) != 0, y + t * 0.55f);
-    drawVert ((mask & 0x02) != 0, x + w - t * 0.55f, y, y + halfH);
-    drawVert ((mask & 0x04) != 0, x + w - t * 0.55f, y + halfH, y + h);
-    drawHoriz((mask & 0x08) != 0, y + h - t * 0.55f);
-    drawVert ((mask & 0x10) != 0, x + t * 0.55f, y + halfH, y + h);
-    drawVert ((mask & 0x20) != 0, x + t * 0.55f, y, y + halfH);
-    drawHoriz((mask & 0x40) != 0, y + halfH);
-}
-
-void drawKnurledKnob(juce::Graphics& g, juce::Rectangle<float> bounds, float norm01,
-                     bool bipolar, juce::Colour accent, const juce::Font& lblFont, const char* label) {
-    const auto c = bounds.getCentre();
-    const float r = std::min(bounds.getWidth(), bounds.getHeight()) * 0.48f;
-    const float startAng = -2.356f;
-    const float endAng   = +2.356f;
-    const float curAng   = startAng + std::clamp(norm01, 0.0f, 1.0f) * (endAng - startAng);
-
-    // Outer calibrated arc track
-    const float arcR = r + 5.0f;
-    juce::Path bgArc;
-    bgArc.addCentredArc(c.x, c.y, arcR, arcR, 0.0f, startAng, endAng, true);
-    g.setColour(juce::Colour(0xFF28303E));
-    g.strokePath(bgArc, juce::PathStrokeType(2.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-
-    // Active illuminated value arc
-    juce::Path valArc;
-    float a0 = bipolar ? 0.0f : startAng;
-    float a1 = curAng;
-    if (std::abs(a1 - a0) > 0.01f) {
-        valArc.addCentredArc(c.x, c.y, arcR, arcR, 0.0f, std::min(a0, a1), std::max(a0, a1), true);
-        g.setColour(accent.withAlpha(0.35f));
-        g.strokePath(valArc, juce::PathStrokeType(4.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        g.setColour(accent);
-        g.strokePath(valArc, juce::PathStrokeType(2.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    }
-
-    // Cast shadow onto chassis
-    g.setColour(juce::Colour(0x88000000));
-    g.fillEllipse(c.x - r + 2.0f, c.y - r + 4.0f, r * 2.0f, r * 2.0f);
-
-    // Outer metallic skirt + subtle knurling ridges
-    juce::ColourGradient skirt(juce::Colour(0xFF3E4554), c.x - r, c.y - r,
-                               juce::Colour(0xFF14171E), c.x + r, c.y + r, false);
-    g.setGradientFill(skirt);
-    g.fillEllipse(c.x - r, c.y - r, r * 2.0f, r * 2.0f);
-
-    for (int k = 0; k < 24; ++k) {
-        float ang = k * (6.2831853f / 24.0f);
-        g.setColour((k & 1) ? juce::Colour(0x28FFFFFF) : juce::Colour(0x40000000));
-        g.drawLine(c.x + std::cos(ang) * (r * 0.78f), c.y + std::sin(ang) * (r * 0.78f),
-                   c.x + std::cos(ang) * (r * 0.98f), c.y + std::sin(ang) * (r * 0.98f), 1.0f);
-    }
-
-    // Recessed brushed aluminum top cap
-    float capR = r * 0.76f;
-    juce::ColourGradient cap(juce::Colour(0xFF343B48), c.x - capR * 0.7f, c.y - capR * 0.7f,
-                             juce::Colour(0xFF1A1E27), c.x + capR * 0.8f, c.y + capR * 0.8f, false);
-    g.setGradientFill(cap);
-    g.fillEllipse(c.x - capR, c.y - capR, capR * 2.0f, capR * 2.0f);
-    g.setColour(juce::Colour(0x38FFFFFF));
-    g.drawEllipse(c.x - capR, c.y - capR, capR * 2.0f, capR * 2.0f, 0.85f);
-
-    // Crisp illuminated pointer notch
-    float px0 = c.x + std::sin(curAng) * (capR * 0.25f);
-    float py0 = c.y - std::cos(curAng) * (capR * 0.25f);
-    float px1 = c.x + std::sin(curAng) * (capR * 0.88f);
-    float py1 = c.y - std::cos(curAng) * (capR * 0.88f);
-    g.setColour(accent.withAlpha(0.45f));
-    g.drawLine(px0, py0, px1, py1, 4.2f);
-    g.setColour(juce::Colours::white);
-    g.drawLine(px0, py0, px1, py1, 2.0f);
-
-    // Silkscreen label below
-    g.setFont(lblFont);
-    g.setColour(kTextMuted);
-    g.drawText(label, juce::Rectangle<float>(c.x - 36.0f, bounds.getBottom() + 4.0f, 72.0f, 14.0f),
-               juce::Justification::centred);
+bool isBlackPitchClass(int pc) noexcept {
+    return pc == 1 || pc == 3 || pc == 6 || pc == 8 || pc == 10;
 }
 
 } // namespace
 
-ProphetVsPanel::ProphetVsPanel(OpenAmProphetVsProcessor& proc) : proc_(proc) {
-    setWantsKeyboardFocus(false);
-    setTitle("Sequential Circuits Prophet VS Front Panel");
-    setDescription("Hardware-accurate Prophet VS vector synthesizer control surface with joystick, 4 I-625 waveforms, 16x2 LCD, and 61-key keyboard");
-    loadFonts();
-    buildLayout();
-    refreshSnapshot();
+ProphetVsPanel::ProphetVsPanel(OpenAmProphetVsProcessor& proc)
+    : proc_(proc) {
+    setOpaque(true);
+    setWantsKeyboardFocus(true);
+    editorExpanded_ = proc_.isEditorExpanded();
+    steelTile_ = createSteelGrainTile(256, 0x19860501u);
+    buildFaceplateGeometry();
+    snap_ = proc_.getUiSnapshot();
+    lastVisualHash_ = hashVisualSnapshot(snap_, editorExpanded_, deterministicRender_);
     startTimerHz(30);
 }
 
 ProphetVsPanel::~ProphetVsPanel() {
+    isDestroying_ = true;
     stopTimer();
+    juce::PopupMenu::dismissAllActiveMenus();
+    fileChooser_.reset();
+    releaseAllPerformanceInputs();
 }
 
-void ProphetVsPanel::loadFonts() {
-    tfMichroma_    = juce::Typeface::createSystemTypefaceFor(pvsfonts::MichromaRegular_ttf, pvsfonts::MichromaRegular_ttfSize);
-    tfArchivo_     = juce::Typeface::createSystemTypefaceFor(pvsfonts::ArchivoCondensedBold_ttf, pvsfonts::ArchivoCondensedBold_ttfSize);
-    tfArchivoSemi_ = juce::Typeface::createSystemTypefaceFor(pvsfonts::ArchivoSemiCondensedBold_ttf, pvsfonts::ArchivoSemiCondensedBold_ttfSize);
-    tfJost_        = juce::Typeface::createSystemTypefaceFor(pvsfonts::JostMedium_ttf, pvsfonts::JostMedium_ttfSize);
-    tfJostSemi_    = juce::Typeface::createSystemTypefaceFor(pvsfonts::JostSemiBold_ttf, pvsfonts::JostSemiBold_ttfSize);
-    tfMono_        = juce::Typeface::createSystemTypefaceFor(pvsfonts::JetBrainsMonoMedium_ttf, pvsfonts::JetBrainsMonoMedium_ttfSize);
-}
-
-void ProphetVsPanel::refreshSnapshot() {
-    if (!injectedSnapshot_)
-        snap_ = proc_.getUiSnapshot();
-}
-
-void ProphetVsPanel::timerCallback() {
-    refreshSnapshot();
+void ProphetVsPanel::setDeterministicRenderMode(bool deterministic) noexcept {
+    deterministicRender_ = deterministic;
     repaint();
 }
 
-void ProphetVsPanel::buildLayout() {
-    modules_.clear();
-    buttons_.clear();
-
-    // Top studio bar integrated between the walnut end-cheeks (x = 26..1334)
-    topBarRect_   = { 26.0f, 0.0f, 1308.0f, 44.0f };
-    btnProgPrev_  = { 344.0f, 9.0f, 24.0f, 26.0f };
-    btnProgMenu_  = { 370.0f, 9.0f, 186.0f, 26.0f };
-    btnProgNext_  = { 558.0f, 9.0f, 24.0f, 26.0f };
-
-    btnLoadRom_   = { 736.0f, 9.0f, 84.0f, 26.0f };
-    btnLoadSyx_   = { 826.0f, 9.0f, 84.0f, 26.0f };
-    btnSaveSyx_   = { 916.0f, 9.0f, 84.0f, 26.0f };
-    btnDacMode_   = { 1006.0f, 9.0f, 118.0f, 26.0f };
-    btnInitPatch_ = { 1130.0f, 9.0f, 54.0f, 26.0f };
-    btnPanic_     = { 1190.0f, 9.0f, 62.0f, 26.0f };
-    meterRect_    = { 1262.0f, 9.0f, 58.0f, 26.0f };
-
-    // LEFT HERO BAY: Vector Joystick + 4 Corner Wave Tiles + Data Fader + Vol/Bal + Filter Telemetry
-    vectorPanelRect_ = { 40.0f, 56.0f, 382.0f, 444.0f };
-    joyRect_         = { 52.0f, 82.0f, 272.0f, 272.0f };
-    for (int i = 0; i < 4; ++i) {
-        waveTileRects_[i] = { 52.0f + i * 69.5f, 362.0f, 63.5f, 58.0f };
-    }
-    filterStripRect_ = { 52.0f, 430.0f, 358.0f, 60.0f };
-
-    dataSliderRect_  = { 340.0f, 80.0f, 66.0f, 164.0f };
-    masterVolRect_   = { 346.0f, 266.0f, 54.0f, 54.0f };
-    stereoBalRect_   = { 346.0f, 348.0f, 54.0f, 54.0f };
-
-    // CENTER-TOP UNIFIED SMOKED-GLASS INSTRUMENT BRIDGE
-    bridgeRect_   = { 434.0f, 56.0f, 886.0f, 108.0f };
-    lcdRect_      = { 446.0f, 68.0f, 396.0f, 84.0f };
-    segRect_      = { 854.0f, 68.0f, 96.0f, 84.0f };
-    scopeRect_    = { 962.0f, 68.0f, 188.0f, 84.0f };
-    voiceBarRect_ = { 1162.0f, 68.0f, 146.0f, 84.0f };
-
-    auto addMod = [&](float x, float y, float w, float h, const char* title, juce::Colour accent) {
-        modules_.push_back({ { x, y, w, h }, title, accent });
-    };
-    auto addBtn = [&](float x, float y, float w, float h, const char* lbl, pvs::ButtonId id, int led = -1, int st = 0) {
-        buttons_.push_back({ { x, y, w, h }, lbl, id, led, st });
-    };
-
-    // Helper to place a row of evenly spaced buttons inside a module frame
-    auto populateRow = [&](float mx, float my, float mw, float mh, const char* title, juce::Colour acc,
-                           std::initializer_list<std::tuple<const char*, pvs::ButtonId, int, int>> items) {
-        addMod(mx, my, mw, mh, title, acc);
-        int n = static_cast<int>(items.size());
-        float padX = 9.0f, gap = 6.0f;
-        float bw = (mw - 2.0f * padX - gap * (n - 1)) / static_cast<float>(n);
-        float bh = 38.0f;
-        float by = my + mh - bh - 9.0f;
-        int i = 0;
-        for (const auto& [lbl, id, led, st] : items) {
-            addBtn(mx + padX + i * (bw + gap), by, bw, bh, lbl, id, led, st);
-            ++i;
-        }
-    };
-
-    // CENTER ARCHITECTURAL PARAMETER MODULES (x = 434..1026 -> 592 px wide, y = 174..500)
-    const float cx = 434.0f;
-    const float mh = 74.0f;
-    const float mg = 10.0f;
-
-    // Row 1 (y = 174): OSCILLATORS (4) + CEM3379 FILTER (3)
-    populateRow(cx, 174.0f, 336.0f, mh, "OSCILLATORS  (A / B / C / D)", kCyan, {
-        { "SELECT", pvs::ButtonId::SelectOsc, -1, 0 },
-        { "WAVE #", pvs::ButtonId::OscWave,   -1, 0 },
-        { "COARSE", pvs::ButtonId::OscCoarse, -1, 0 },
-        { "FINE",   pvs::ButtonId::OscFine,   -1, 0 },
-    });
-    populateRow(cx + 346.0f, 174.0f, 246.0f, mh, "CEM3379 ANALOG FILTER", kAmber, {
-        { "CUTOFF",  pvs::ButtonId::FilterCutoff, -1, 1 },
-        { "RES",     pvs::ButtonId::FilterRes,    -1, 1 },
-        { "ENV AMT", pvs::ButtonId::FilterEnvAmt, -1, 1 },
-    });
-
-    // Row 2 (y = 258): 5-STAGE ENVELOPES (6) + STEREO BBD CHORUS (3)
-    populateRow(cx, 258.0f, 386.0f, mh, "5-STAGE ENVELOPES  (AMP / FIL / MIX)", kCyan, {
-        { "ENV SEL", pvs::ButtonId::SelectEnv, -1, 0 },
-        { "POINT",   pvs::ButtonId::EnvPoint,  -1, 0 },
-        { "RATE",    pvs::ButtonId::EnvRate,   -1, 0 },
-        { "LEVEL",   pvs::ButtonId::EnvLevel,  -1, 0 },
-        { "LOOP",    pvs::ButtonId::EnvLoop,   -1, 0 },
-        { "REPEAT",  pvs::ButtonId::EnvRepeat, -1, 0 },
-    });
-    populateRow(cx + 396.0f, 258.0f, 196.0f, mh, "BBD CHORUS", kVfdLit, {
-        { "LEFT",   pvs::ButtonId::ChorusLeft,    3, 0 },
-        { "RIGHT",  pvs::ButtonId::ChorusRight,   4, 0 },
-        { "RT/DEP", pvs::ButtonId::ChorusRateDep, -1, 0 },
-    });
-
-    // Row 3 (y = 342): LFO & MOD MATRIX (5) + VOICE CONTROL (4)
-    populateRow(cx, 342.0f, 326.0f, mh, "LFO & MODULATION MATRIX", kIceBlue, {
-        { "LFO SEL", pvs::ButtonId::SelectLfo, -1, 0 },
-        { "RATE",    pvs::ButtonId::LfoRate,   -1, 0 },
-        { "SHAPE",   pvs::ButtonId::LfoShape,  -1, 0 },
-        { "SOURCE",  pvs::ButtonId::ModSource, -1, 0 },
-        { "DEST",    pvs::ButtonId::ModDest,   -1, 0 },
-    });
-    populateRow(cx + 336.0f, 342.0f, 256.0f, mh, "VOICE & OUTPUT", kIceBlue, {
-        { "UNISON", pvs::ButtonId::Unison,     -1, 0 },
-        { "GLIDE",  pvs::ButtonId::Glide,      -1, 0 },
-        { "PAN",    pvs::ButtonId::VoicePan,   -1, 0 },
-        { "PROG V", pvs::ButtonId::ProgramVol, -1, 0 },
-    });
-
-    // Row 4 (y = 426): KEY MODE (3) + ARPEGGIATOR (3) + MIDI & SYSTEM (4)
-    populateRow(cx, 426.0f, 174.0f, mh, "KEY MODE", kIceBlue, {
-        { "SPLIT",  pvs::ButtonId::Split,  0, 0 },
-        { "DOUBLE", pvs::ButtonId::Double, 1, 0 },
-        { "LINK",   pvs::ButtonId::Link,  -1, 0 },
-    });
-    populateRow(cx + 184.0f, 426.0f, 174.0f, mh, "ARPEGGIATOR", kAmber, {
-        { "ARP ON", pvs::ButtonId::ArpOn,      7, 0 },
-        { "HOLD",   pvs::ButtonId::ArpHold,    6, 0 },
-        { "OPT",    pvs::ButtonId::ArpOptions, -1, 0 },
-    });
-    populateRow(cx + 368.0f, 426.0f, 224.0f, mh, "MIDI & SYSTEM", kTextMuted, {
-        { "MIDI CH", pvs::ButtonId::MidiChannels,  -1, 0 },
-        { "MIDI OP", pvs::ButtonId::MidiOptions,   -1, 0 },
-        { "TUNE",    pvs::ButtonId::MasterTune,    -1, 0 },
-        { "PB RNG",  pvs::ButtonId::PitchWheelRng, -1, 0 },
-    });
-
-    // RIGHT PROGRAMMER & NUMERIC KEYPAD BAY (x = 1038..1320 -> 282 px wide, y = 174..500)
-    addMod(1038.0f, 174.0f, 282.0f, 326.0f, "PROGRAMMER & WAVE MEMORY", kCrimson);
-    const float kx = 1048.0f, ky = 204.0f;
-    const float kw = 47.6f, kh = 38.0f, kg = 6.0f;
-    const pvs::ButtonId kIds[10] = {
-        pvs::ButtonId::Key0, pvs::ButtonId::Key1, pvs::ButtonId::Key2, pvs::ButtonId::Key3, pvs::ButtonId::Key4,
-        pvs::ButtonId::Key5, pvs::ButtonId::Key6, pvs::ButtonId::Key7, pvs::ButtonId::Key8, pvs::ButtonId::Key9
-    };
-    for (int d = 0; d < 10; ++d) {
-        int col = d % 5;
-        int row = d / 5;
-        addBtn(kx + col * (kw + kg), ky + row * (kh + 7.0f), kw, kh,
-               juce::String(d).toRawUTF8(), kIds[d], -1, 2);
-    }
-
-    // Memory / Bank / Wave Edit row
-    const float uw = 61.0f;
-    float uy = ky + 2.0f * (kh + 7.0f) + 6.0f;
-    addBtn(kx + 0 * (uw + 6.0f), uy, uw, 38.0f, "CART",    pvs::ButtonId::CartInt,      5, 0);
-    addBtn(kx + 1 * (uw + 6.0f), uy, uw, 38.0f, "NAME",    pvs::ButtonId::Name,        -1, 0);
-    addBtn(kx + 2 * (uw + 6.0f), uy, uw, 38.0f, "COMPARE", pvs::ButtonId::CompareMix,   8, 0);
-    addBtn(kx + 3 * (uw + 6.0f), uy, uw, 38.0f, "WAVE ED", pvs::ButtonId::EditWaveform, 9, 0);
-
-    // Iconic high-contrast STORE / WRITE + ENTER pair
-    float ay = uy + 46.0f;
-    addBtn(kx,          ay, 128.0f, 40.0f, "STORE / WRITE", pvs::ButtonId::Store, 2, 3);
-    addBtn(kx + 134.0f, ay, 128.0f, 40.0f, "ENTER",         pvs::ButtonId::Enter, -1, 4);
-
-    // Quick Hardware Combo Macro Pills (real 68000 Enter+Key combos & Sustain Latch!)
-    float my = ay + 52.0f;
-    btnMacroRand_     = { kx,          my, 84.0f, 26.0f };
-    btnMacroBasicMix_ = { kx + 89.0f,  my, 84.0f, 26.0f };
-    btnMacroSustain_  = { kx + 178.0f, my, 84.0f, 26.0f };
-
-    // LOWER PERFORMANCE DECK: Recessed Wheel Bay + 61-Key Synth Action Keybed
-    wheelBayRect_   = { 40.0f, 514.0f, 118.0f, 186.0f };
-    pitchWheelRect_ = { 54.0f, 536.0f, 38.0f, 134.0f };
-    modWheelRect_   = { 106.0f, 536.0f, 38.0f, 134.0f };
-    keyboardRect_   = { 170.0f, 514.0f, 1150.0f, 186.0f };
+void ProphetVsPanel::refreshSnapshot() {
+    if (snapshotOverrideActive_)
+        return;
+    snap_ = proc_.getUiSnapshot();
+    lastVisualHash_ = hashVisualSnapshot(snap_, editorExpanded_, deterministicRender_);
+    repaint();
 }
 
-juce::Point<float> ProphetVsPanel::toLogical(juce::Point<float> p) const {
-    float sx = static_cast<float>(kLogicalW) / std::max(1.0f, static_cast<float>(getWidth()));
-    float sy = static_cast<float>(kLogicalH) / std::max(1.0f, static_cast<float>(getHeight()));
+void ProphetVsPanel::setSnapshotOverride(const OpenAmProphetVsProcessor::UiSnapshot& snap) {
+    snapshotOverrideActive_ = true;
+    snap_ = snap;
+    lastVisualHash_ = hashVisualSnapshot(snap_, editorExpanded_, deterministicRender_);
+    repaint();
+}
+
+void ProphetVsPanel::setEditorExpanded(bool expanded) {
+    if (editorExpanded_ == expanded)
+        return;
+    // End any active editor drag gesture cleanly before collapsing.
+    if (!expanded && (dragEditorSlot_ >= 0 || dragMixPt_ >= 0)) {
+        endActiveGestures();
+        dragEditorSlot_ = -1;
+        dragMixPt_ = -1;
+        hoverEditorSlot_ = -1;
+    }
+    editorExpanded_ = expanded;
+    proc_.setEditorExpanded(expanded);
+    lastVisualHash_ = hashVisualSnapshot(snap_, editorExpanded_, deterministicRender_);
+    if (callbacks_.onEditorExpandedChanged)
+        callbacks_.onEditorExpandedChanged(expanded);
+    repaint();
+}
+
+void ProphetVsPanel::releaseAllPerformanceInputs() {
+    endActiveGestures();
+    if (dragPitchWheel_ || std::abs(snap_.pitchWheel) > 1e-4f) {
+        dragPitchWheel_ = false;
+        snap_.pitchWheel = 0.0f;
+        proc_.uiSetPitchWheel(0.0f);
+    }
+    dragJoystick_ = false;
+    dragBalance_ = false;
+    dragMasterVol_ = false;
+    dragDataSlider_ = false;
+    dragModWheel_ = false;
+    dragEditorSlot_ = -1;
+    dragMixPt_ = -1;
+
+    if (heldSwitchIdx_ >= 0 && heldSwitchIdx_ < static_cast<int>(switches_.size())) {
+        proc_.uiSetButtonHeld(switches_[static_cast<size_t>(heldSwitchIdx_)].id, false);
+        heldSwitchIdx_ = -1;
+    }
+    heldPatchStep_ = -1;
+    patchStepHoldTicks_ = 0;
+
+    if (mouseMidiNote_ >= 0) {
+        proc_.uiNoteOff(mouseMidiNote_);
+        snap_.heldNotes[static_cast<size_t>(mouseMidiNote_)] = false;
+        mouseMidiNote_ = -1;
+    }
+    for (size_t i = 0; i < 25; ++i) {
+        if (qwertyHeld_[i]) {
+            qwertyHeld_[i] = false;
+            proc_.uiNoteOff(kQwertyMap[i].midiNote);
+            snap_.heldNotes[static_cast<size_t>(kQwertyMap[i].midiNote)] = false;
+        }
+    }
+    if (!isDestroying_)
+        repaint();
+}
+
+void ProphetVsPanel::syncQwertyKeys(const std::function<bool(int)>& isKeyDownFn,
+                                    juce::ModifierKeys mods) {
+    if (!qwertyEnabled_)
+        return;
+    const bool blockNewNotes = mods.isCommandDown() || mods.isCtrlDown() || mods.isAltDown();
+    bool changed = false;
+    for (size_t i = 0; i < 25; ++i) {
+        const bool down = isKeyDownFn(kQwertyMap[i].keyCode);
+        const int note = kQwertyMap[i].midiNote;
+        if (qwertyHeld_[i] && !down) {
+            qwertyHeld_[i] = false;
+            proc_.uiNoteOff(note);
+            snap_.heldNotes[static_cast<size_t>(note)] = false;
+            changed = true;
+            continue;
+        }
+        if (!qwertyHeld_[i] && down && !blockNewNotes) {
+            qwertyHeld_[i] = true;
+            proc_.uiNoteOn(note, 108);
+            snap_.heldNotes[static_cast<size_t>(note)] = true;
+            changed = true;
+        }
+    }
+    if (changed && !isDestroying_)
+        repaint();
+}
+
+bool ProphetVsPanel::isQwertyNoteHeldForTesting(int midiNote) const noexcept {
+    for (size_t i = 0; i < 25; ++i) {
+        if (kQwertyMap[i].midiNote == midiNote)
+            return qwertyHeld_[i];
+    }
+    return false;
+}
+
+void ProphetVsPanel::focusLost(FocusChangeType) {
+    releaseAllPerformanceInputs();
+}
+
+void ProphetVsPanel::timerCallback() {
+    if (isDestroying_)
+        return;
+
+    // Hold-to-repeat on < / > patch stepper buttons.
+    if (heldPatchStep_ >= 0) {
+        ++patchStepHoldTicks_;
+        if (patchStepHoldTicks_ >= 12 && (patchStepHoldTicks_ % 4) == 0) {
+            const int cur = proc_.getCurrentProgram();
+            const int next = (heldPatchStep_ == 1) ? ((cur + 1) % 100) : ((cur + 99) % 100);
+            proc_.uiSelectProgram(next);
+            if (callbacks_.onPatchOrBankChanged)
+                callbacks_.onPatchOrBankChanged();
+        }
+    }
+
+    // Live QWERTY scanning when this window owns focus.
+    if (qwertyEnabled_ && hasKeyboardFocus(true)) {
+        syncQwertyKeys([](int code) { return juce::KeyPress::isKeyCurrentlyDown(code); },
+                       juce::ModifierKeys::getCurrentModifiersRealtime());
+    }
+
+    if (snapshotOverrideActive_)
+        return;
+
+    const auto nextSnap = proc_.getUiSnapshot();
+    const uint64_t nextHash = hashVisualSnapshot(nextSnap, editorExpanded_, deterministicRender_);
+    if (nextHash == lastVisualHash_)
+        return;
+    snap_ = nextSnap;
+    lastVisualHash_ = nextHash;
+    repaint();
+}
+
+void ProphetVsPanel::buildFaceplateGeometry() {
+    chassisRect_ = juce::Rectangle<float>(8.0f, 38.0f, 1424.0f, 646.0f);
+    auto px = [this](float nx) { return chassisRect_.getX() + nx * chassisRect_.getWidth(); };
+    auto py = [this](float ny) { return chassisRect_.getY() + ny * chassisRect_.getHeight(); };
+    auto pw = [this](float nw) { return nw * chassisRect_.getWidth(); };
+
+    panelFoldY_ = 428.0f;
+    upperBlueBar_ = juce::Rectangle<float>(px(0.0223f), 105.5f, pw(0.9568f), 5.5f);
+    lowerBlueBar_ = juce::Rectangle<float>(264.0f, 385.5f, 946.5f, 5.5f);
+
+    // Punched-aperture 16x2 EL LCD & inline smoky-red 2-digit 7-segment display.
+    lcdRect_  = juce::Rectangle<float>(254.0f, 134.0f, 112.0f, 36.0f);
+    seg7Rect_ = juce::Rectangle<float>(552.0f, 300.0f, 48.0f, 32.0f);
+
+    // Left performance & analog controls.
+    joystickRect_      = juce::Rectangle<float>(34.0f, 190.0f, 114.0f, 114.0f);
+    balanceKnobRect_   = juce::Rectangle<float>(169.0f, 140.0f, 56.0f, 56.0f);
+    masterVolKnobRect_ = juce::Rectangle<float>(169.0f, 282.0f, 56.0f, 56.0f);
+    dataSliderRect_    = juce::Rectangle<float>(258.0f, 198.0f, 46.0f, 134.0f);
+
+    // Top-row 5-stage Envelope schematic & Far-Right bay (Cartridge Port + 7x7 Routing Matrix).
+    envSchematicRect_  = juce::Rectangle<float>(674.0f, 134.0f, 102.0f, 38.0f);
+    cartPortRect_      = juce::Rectangle<float>(1244.0f, 131.0f, 128.0f, 34.0f);
+    routingMatrixRect_ = juce::Rectangle<float>(1242.0f, 224.0f, 158.0f, 148.0f);
+
+    // Lower folded sheet-steel cheeks, authentic wheel slots, and 61-key black-felt keybed.
+    leftCheekRect_  = juce::Rectangle<float>(chassisRect_.getX(), panelFoldY_, 125.0f, chassisRect_.getBottom() - panelFoldY_);
+    rightCheekRect_ = juce::Rectangle<float>(1401.0f, panelFoldY_, chassisRect_.getRight() - 1401.0f, chassisRect_.getBottom() - panelFoldY_);
+    pitchWheelRect_ = juce::Rectangle<float>(40.0f, 498.0f, 24.0f, 122.0f);
+    modWheelRect_   = juce::Rectangle<float>(88.0f, 498.0f, 24.0f, 122.0f);
+    keybedRect_     = juce::Rectangle<float>(134.0f, 434.0f, 1266.0f, 244.0f);
+
+    // All 12 Sequential Blue solid group header bars (exact width of each switch group).
+    groupHeaders_.clear();
+    const float hdr1Y = 186.0f;
+    const float hdr2Y = 283.0f;
+    const float hdrH  = 13.0f;
+    auto addHdr = [&](const char* title, float nx, float nw, float y) {
+        groupHeaders_.push_back({ title, juce::Rectangle<float>(px(nx), y, pw(nw), hdrH) });
+    };
+    addHdr("OSCILLATOR GROUP", 0.2636f, 0.0551f, hdr1Y);
+    addHdr("FILTER",           0.3455f, 0.0544f, hdr1Y);
+    addHdr("ENVELOPE GROUP",   0.4281f, 0.0961f, hdr1Y);
+    addHdr("LFO GROUP",        0.5503f, 0.0335f, hdr1Y);
+    addHdr("MODULATION",       0.6106f, 0.0335f, hdr1Y);
+    addHdr("VOICE CONTROL",    0.6888f, 0.0745f, hdr1Y);
+    addHdr("CHORUS",           0.7900f, 0.0544f, hdr1Y);
+
+    addHdr("KEYBOARD MODE",    0.3172f, 0.0514f, hdr2Y);
+    addHdr("PROGRAM SELECT",   0.4289f, 0.1981f, hdr2Y);
+    addHdr("ARPEGGIATOR",      0.6880f, 0.0544f, hdr2Y);
+    addHdr("MIDI",             0.7595f, 0.0335f, hdr2Y);
+    addHdr("PITCH",            0.8101f, 0.0335f, hdr2Y);
+
+    // Exact all-51 Omron B3J hardware switch matrix (measured from 1986 61-key photo).
+    switches_.clear();
+    switches_.reserve(kSwitchCount);
+    const float swW = 18.2f;
+    const float swH = 28.5f;
+    const float row0Y = 140.0f;
+    const float row1Y = 206.0f;
+    const float row2Y = 303.0f;
+    auto addSw = [&](pvs::ButtonId id, CapStyle cap, bool hasLed,
+                     const char* label, const char* bracket, float nx, float y) {
+        switches_.push_back({ id, cap, hasLed, label, bracket, juce::Rectangle<float>(px(nx), y, swW, swH) });
+    };
+
+    // Row 0: 3 top selectors with blue right-side T-brackets
+    addSw(pvs::ButtonId::SelectOsc, CapStyle::Black, false, "Select", "A\nB\nC\nD",          0.2636f, row0Y);
+    addSw(pvs::ButtonId::SelectEnv, CapStyle::Black, false, "Select", "Mix\nFilter\nAmp",    0.4281f, row0Y);
+    addSw(pvs::ButtonId::SelectLfo, CapStyle::Black, false, "Select", "1\n2",                0.5503f, row0Y);
+
+    // Row 1: 23 black caps (2 RED LEDs on Chorus Left/Right)
+    addSw(pvs::ButtonId::Enter,         CapStyle::Black, false, "Enter",            "", 0.2256f, row1Y);
+    addSw(pvs::ButtonId::OscWave,       CapStyle::Black, false, "Wave #",           "", 0.2636f, row1Y);
+    addSw(pvs::ButtonId::OscCoarse,     CapStyle::Black, false, "Coarse\nFreq",     "", 0.2844f, row1Y);
+    addSw(pvs::ButtonId::OscFine,       CapStyle::Black, false, "Fine\nFreq",       "", 0.3060f, row1Y);
+    addSw(pvs::ButtonId::FilterCutoff,  CapStyle::Black, false, "Cutoff",           "", 0.3455f, row1Y);
+    addSw(pvs::ButtonId::FilterRes,     CapStyle::Black, false, "Reso-\nnance",     "", 0.3663f, row1Y);
+    addSw(pvs::ButtonId::FilterEnvAmt,  CapStyle::Black, false, "Env\nAmount",      "", 0.3872f, row1Y);
+    addSw(pvs::ButtonId::EnvPoint,      CapStyle::Black, false, "Point\nSelect",    "", 0.4281f, row1Y);
+    addSw(pvs::ButtonId::EnvRate,       CapStyle::Black, false, "Rate",             "", 0.4490f, row1Y);
+    addSw(pvs::ButtonId::EnvLevel,      CapStyle::Black, false, "Level",            "", 0.4698f, row1Y);
+    addSw(pvs::ButtonId::EnvLoop,       CapStyle::Black, false, "Loop",             "", 0.4907f, row1Y);
+    addSw(pvs::ButtonId::EnvRepeat,     CapStyle::Black, false, "Repeat",           "", 0.5115f, row1Y);
+    addSw(pvs::ButtonId::LfoShape,      CapStyle::Black, false, "Shape",            "", 0.5503f, row1Y);
+    addSw(pvs::ButtonId::LfoRate,       CapStyle::Black, false, "Rate",             "", 0.5711f, row1Y);
+    addSw(pvs::ButtonId::ModSource,     CapStyle::Black, false, "Source\nSelect",   "", 0.6106f, row1Y);
+    addSw(pvs::ButtonId::ModDest,       CapStyle::Black, false, "Dest\nSelect",     "", 0.6314f, row1Y);
+    addSw(pvs::ButtonId::Unison,        CapStyle::Black, false, "Unison/\nDetune",  "", 0.6888f, row1Y);
+    addSw(pvs::ButtonId::Glide,         CapStyle::Black, false, "Glide",            "", 0.7096f, row1Y);
+    addSw(pvs::ButtonId::VoicePan,      CapStyle::Black, false, "Voice\nPan",       "", 0.7305f, row1Y);
+    addSw(pvs::ButtonId::ProgramVol,    CapStyle::Black, false, "Program\nVolume",  "", 0.7513f, row1Y);
+    addSw(pvs::ButtonId::ChorusLeft,    CapStyle::Black, true,  "Left",             "", 0.7900f, row1Y);
+    addSw(pvs::ButtonId::ChorusRight,   CapStyle::Black, true,  "Right",            "", 0.8109f, row1Y);
+    addSw(pvs::ButtonId::ChorusRateDep, CapStyle::Black, false, "Rate/\nDepth",     "", 0.8317f, row1Y);
+
+    // Row 2: 25 caps (13 black [5 RED LEDs], 1 vermilion Store [RED LED], 10 pine-teal 0..9, 1 pine-teal Cartridge [RED LED])
+    addSw(pvs::ButtonId::EditWaveform,  CapStyle::Black,     true,  "Edit\nWaveform",       "", 0.2256f, row2Y);
+    addSw(pvs::ButtonId::Name,          CapStyle::Black,     false, "Name",                 "", 0.2539f, row2Y);
+    addSw(pvs::ButtonId::CompareMix,    CapStyle::Black,     true,  "Review",               "", 0.2725f, row2Y);
+    addSw(pvs::ButtonId::Store,         CapStyle::Vermilion, true,  "Store",                "", 0.2911f, row2Y);
+    addSw(pvs::ButtonId::Split,         CapStyle::Black,     true,  "Split",                "", 0.3172f, row2Y);
+    addSw(pvs::ButtonId::Link,          CapStyle::Black,     false, "Link\nSelect",         "", 0.3366f, row2Y);
+    addSw(pvs::ButtonId::Double,        CapStyle::Black,     true,  "Double",               "", 0.3559f, row2Y);
+    addSw(pvs::ButtonId::Key0,          CapStyle::Teal,      false, "0",                    "", 0.4289f, row2Y);
+    addSw(pvs::ButtonId::Key1,          CapStyle::Teal,      false, "1",                    "", 0.4497f, row2Y);
+    addSw(pvs::ButtonId::Key2,          CapStyle::Teal,      false, "2",                    "", 0.4706f, row2Y);
+    addSw(pvs::ButtonId::Key3,          CapStyle::Teal,      false, "3",                    "", 0.4914f, row2Y);
+    addSw(pvs::ButtonId::Key4,          CapStyle::Teal,      false, "4",                    "", 0.5123f, row2Y);
+    addSw(pvs::ButtonId::Key5,          CapStyle::Teal,      false, "5",                    "", 0.5331f, row2Y);
+    addSw(pvs::ButtonId::Key6,          CapStyle::Teal,      false, "6",                    "", 0.5532f, row2Y);
+    addSw(pvs::ButtonId::Key7,          CapStyle::Teal,      false, "7",                    "", 0.5741f, row2Y);
+    addSw(pvs::ButtonId::Key8,          CapStyle::Teal,      false, "8",                    "", 0.5942f, row2Y);
+    addSw(pvs::ButtonId::Key9,          CapStyle::Teal,      false, "9",                    "", 0.6150f, row2Y);
+    addSw(pvs::ButtonId::CartInt,       CapStyle::Teal,      true,  "Cartridge",            "", 0.6478f, row2Y);
+    addSw(pvs::ButtonId::ArpOn,         CapStyle::Black,     true,  "On-Off/\nRate",        "", 0.6880f, row2Y);
+    addSw(pvs::ButtonId::ArpHold,       CapStyle::Black,     true,  "Latch/\nTranspose",    "", 0.7089f, row2Y);
+    addSw(pvs::ButtonId::ArpOptions,    CapStyle::Black,     false, "Option\nSelect",       "", 0.7297f, row2Y);
+    addSw(pvs::ButtonId::MidiChannels,  CapStyle::Black,     false, "Channel\nL/R",         "", 0.7595f, row2Y);
+    addSw(pvs::ButtonId::MidiOptions,   CapStyle::Black,     false, "Option\nSelect",       "", 0.7803f, row2Y);
+    addSw(pvs::ButtonId::PitchWheelRng, CapStyle::Black,     false, "Pitch\nWheel\nRange",  "", 0.8101f, row2Y);
+    addSw(pvs::ButtonId::MasterTune,    CapStyle::Black,     false, "Master\nTune",         "", 0.8310f, row2Y);
+    (void)py;
+}
+
+juce::Point<float> ProphetVsPanel::toLogical(juce::Point<float> p) const noexcept {
+    const float sx = static_cast<float>(kLogicalW) / static_cast<float>(std::max(1, getWidth()));
+    const float sy = static_cast<float>(currentLogicalH()) / static_cast<float>(std::max(1, getHeight()));
     return { p.x * sx, p.y * sy };
 }
 
-void ProphetVsPanel::paintWoodCheeks(juce::Graphics& g) const {
-    auto drawCheek = [&](float x, bool isLeft) {
-        juce::Rectangle<float> r(x, 0.0f, 26.0f, static_cast<float>(kLogicalH));
-        // Rich American walnut wood base gradient
-        juce::ColourGradient base(juce::Colour(0xFF5D341B), isLeft ? x : x + 26.0f, 0.0f,
-                                  juce::Colour(0xFF2D160A), isLeft ? x + 26.0f : x, 0.0f, false);
-        base.addColour(0.32, juce::Colour(0xFF703F21));
-        base.addColour(0.70, juce::Colour(0xFF422311));
-        g.setGradientFill(base);
-        g.fillRect(r);
+juce::Rectangle<int> ProphetVsPanel::logicalToScreenRect(juce::Rectangle<float> lr) const {
+    const float sx = static_cast<float>(getWidth()) / static_cast<float>(kLogicalW);
+    const float sy = static_cast<float>(getHeight()) / static_cast<float>(currentLogicalH());
+    const juce::Rectangle<int> localRect(
+        static_cast<int>(std::floor(lr.getX() * sx)),
+        static_cast<int>(std::floor(lr.getY() * sy)),
+        std::max(1, static_cast<int>(std::ceil(lr.getWidth() * sx))),
+        std::max(1, static_cast<int>(std::ceil(lr.getHeight() * sy))));
+    return localAreaToGlobal(localRect);
+}
 
-        // Subtle organic vertical wood grain fibers
-        for (int i = 0; i < 18; ++i) {
-            float gx = x + 1.5f + i * 1.35f;
-            float alpha = (i % 3 == 0) ? 0.16f : 0.09f;
-            g.setColour((i & 1) ? juce::Colour(0xFF1A0B04).withAlpha(alpha)
-                                : juce::Colour(0xFFA66638).withAlpha(alpha * 0.7f));
-            juce::Path grain;
-            grain.startNewSubPath(gx, 0.0f);
-            for (float gy = 40.0f; gy <= static_cast<float>(kLogicalH); gy += 40.0f) {
-                float wobble = std::sin(gy * 0.013f + i * 1.1f) * 1.4f;
-                grain.lineTo(gx + wobble, gy);
+juce::Rectangle<float> ProphetVsPanel::getSwitchRect(pvs::ButtonId id) const noexcept {
+    for (const auto& sw : switches_) {
+        if (sw.id == id)
+            return sw.rect;
+    }
+    return {};
+}
+
+juce::Rectangle<float> ProphetVsPanel::getBankButtonRect() const noexcept {
+    return { 146.0f, 5.0f, 186.0f, 24.0f };
+}
+
+juce::Rectangle<float> ProphetVsPanel::getPatchStepRect(bool next) const noexcept {
+    if (next)
+        return { 544.0f, 5.0f, 22.0f, 24.0f };
+    return { 338.0f, 5.0f, 22.0f, 24.0f };
+}
+
+juce::Rectangle<float> ProphetVsPanel::getPatchBannerRect() const noexcept {
+    return { 362.0f, 5.0f, 180.0f, 24.0f };
+}
+
+juce::Rectangle<float> ProphetVsPanel::getEditorToggleRect() const noexcept {
+    return { 1134.0f, 5.0f, 80.0f, 24.0f };
+}
+
+juce::Rectangle<float> ProphetVsPanel::getTopActionRect(int idx) const noexcept {
+    static constexpr float kX[kTopActionCount] = {
+        652.0f, 722.0f, 798.0f, 868.0f, 946.0f,
+        1004.0f, 1028.0f, 1056.0f, 1094.0f, 1220.0f, 1286.0f
+    };
+    static constexpr float kW[kTopActionCount] = {
+        66.0f, 72.0f, 66.0f, 74.0f, 54.0f,
+        22.0f, 22.0f, 36.0f, 36.0f, 62.0f, 48.0f
+    };
+    if (idx < 0 || idx >= kTopActionCount)
+        return {};
+    return { kX[idx], 5.0f, kW[idx], 24.0f };
+}
+
+// Cache static faceplate strictly per physical pixel scale (never multiply by getTransform()).
+void ProphetVsPanel::ensureStaticCache(float physicalScale) const {
+    const float clampedScale = std::clamp(physicalScale, 1.0f, 3.0f);
+    if (staticBg_.isValid() && std::abs(staticBgScale_ - clampedScale) < 0.01f)
+        return;
+    staticBgScale_ = clampedScale;
+    const int pw = std::max(1, static_cast<int>(std::lround(static_cast<float>(kLogicalW) * clampedScale)));
+    const int ph = std::max(1, static_cast<int>(std::lround(static_cast<float>(kCompactH) * clampedScale)));
+    staticBg_ = juce::Image(juce::Image::ARGB, pw, ph, true);
+    juce::Graphics bg(staticBg_);
+    bg.addTransform(juce::AffineTransform::scale(clampedScale));
+    paintStaticFaceplate(bg);
+}
+
+void ProphetVsPanel::paintStaticFaceplate(juce::Graphics& g) const {
+    // Deep studio backdrop behind folded sheet-steel instrument
+    g.fillAll(col::kChassisDeep);
+
+    // Outer ambient shadow under sheet-steel chassis
+    g.setColour(juce::Colours::black.withAlpha(0.75f));
+    g.fillRoundedRectangle(chassisRect_.expanded(2.0f, 2.0f).translated(1.0f, 2.0f), 4.0f);
+
+    // Main matte charcoal-black pebble powder-coated steel chassis (zero wood cheeks)
+    {
+        juce::Graphics::ScopedSaveState ss(g);
+        juce::Path clipPath;
+        clipPath.addRoundedRectangle(chassisRect_, 3.0f);
+        g.reduceClipRegion(clipPath);
+
+        if (steelTile_.isValid()) {
+            g.setTiledImageFill(steelTile_, 0, 0, 1.0f);
+            g.fillRect(chassisRect_);
+        }
+        if (!steelTile_.isValid()) {
+            g.setColour(col::kChassisBase);
+            g.fillRect(chassisRect_);
+        }
+
+        // Studio directional 11 o'clock overhead lighting across bent steel panel
+        juce::ColourGradient topLight(juce::Colour(0x28FFFFFF), chassisRect_.getX(), chassisRect_.getY(),
+                                      juce::Colour(0x42000000), chassisRect_.getRight() * 0.85f, panelFoldY_, false);
+        topLight.addColour(0.24, juce::Colour(0x0BFFFFFF));
+        topLight.addColour(0.84, juce::Colour(0x16000000));
+        g.setGradientFill(topLight);
+        g.fillRect(chassisRect_.getX(), chassisRect_.getY(), chassisRect_.getWidth(), panelFoldY_ - chassisRect_.getY());
+
+        // Soft bent-sheet-steel upper hood reflection strip along top chassis crease
+        juce::ColourGradient hoodSpec(juce::Colour(0x20FFFFFF), chassisRect_.getX(), chassisRect_.getY(),
+                                      juce::Colour(0x00FFFFFF), chassisRect_.getX(), chassisRect_.getY() + 10.0f, false);
+        g.setGradientFill(hoodSpec);
+        g.fillRect(chassisRect_.getX(), chassisRect_.getY(), chassisRect_.getWidth(), 10.0f);
+
+        // Crisp 1px top-left steel bevel catchlight & dark bottom-right seam
+        g.setColour(juce::Colours::white.withAlpha(0.18f));
+        g.drawLine(chassisRect_.getX() + 2.0f, chassisRect_.getY() + 0.8f,
+                   chassisRect_.getRight() - 2.0f, chassisRect_.getY() + 0.8f, 1.1f);
+        g.drawLine(chassisRect_.getX() + 0.8f, chassisRect_.getY() + 2.0f,
+                   chassisRect_.getX() + 0.8f, chassisRect_.getBottom() - 2.0f, 1.0f);
+
+        // Lower cheek blocks (same matte powder-coat steel, angled deeper into shadow)
+        juce::ColourGradient cheekShade(juce::Colour(0x2C000000), chassisRect_.getX(), panelFoldY_,
+                                        juce::Colour(0x52000000), chassisRect_.getX(), chassisRect_.getBottom(), false);
+        g.setGradientFill(cheekShade);
+        g.fillRect(leftCheekRect_);
+        g.fillRect(rightCheekRect_);
+
+        // Sharp horizontal steel panel fold crease spanning left cheek, keybed brow, and right cheek
+        g.setColour(juce::Colours::white.withAlpha(0.16f));
+        g.fillRect(chassisRect_.getX(), panelFoldY_ - 1.5f, chassisRect_.getWidth(), 1.3f);
+        g.setColour(juce::Colours::black.withAlpha(0.85f));
+        g.fillRect(chassisRect_.getX(), panelFoldY_, chassisRect_.getWidth(), 3.0f);
+        juce::ColourGradient browShadow(juce::Colours::black.withAlpha(0.70f), 0.0f, panelFoldY_ + 2.5f,
+                                        juce::Colours::transparentBlack, 0.0f, panelFoldY_ + 14.0f, false);
+        g.setGradientFill(browShadow);
+        g.fillRect(chassisRect_.getX(), panelFoldY_ + 2.5f, chassisRect_.getWidth(), 12.0f);
+
+        // Subtle recessed steel cheek bevel edge framing the keybed opening
+        g.setColour(juce::Colours::black.withAlpha(0.88f));
+        g.fillRect(keybedRect_.getX() - 2.0f, panelFoldY_ + 2.0f, keybedRect_.getWidth() + 4.0f,
+                   chassisRect_.getBottom() - panelFoldY_ - 4.0f);
+        g.setColour(juce::Colours::white.withAlpha(0.10f));
+        g.drawLine(leftCheekRect_.getRight() - 0.5f, panelFoldY_ + 3.0f,
+                   leftCheekRect_.getRight() - 0.5f, chassisRect_.getBottom() - 4.0f, 1.0f);
+        g.drawLine(rightCheekRect_.getX() + 0.5f, panelFoldY_ + 3.0f,
+                   rightCheekRect_.getX() + 0.5f, chassisRect_.getBottom() - 4.0f, 1.0f);
+
+        // Twin asymmetric matte Sequential electric-blue horizontal accent bars (zero self-glow)
+        g.setColour(col::kSeqBlue);
+        g.fillRect(upperBlueBar_);
+        g.fillRect(lowerBlueBar_);
+        g.setColour(juce::Colours::white.withAlpha(0.14f));
+        g.fillRect(upperBlueBar_.getX(), upperBlueBar_.getY(), upperBlueBar_.getWidth(), 0.8f);
+        g.fillRect(lowerBlueBar_.getX(), lowerBlueBar_.getY(), lowerBlueBar_.getWidth(), 0.8f);
+
+        // Top-edge rear-jack silkscreen & Prophet VS bold italic wordmark
+        drawRearJackSilkscreen(g);
+        drawProphetEmblem(g);
+
+        // All 12 Sequential electric-blue solid group header bars (flush-left bold italic uppercase)
+        for (const auto& hdr : groupHeaders_) {
+            g.setColour(col::kSeqBlue);
+            g.fillRect(hdr.rect);
+            g.setColour(juce::Colours::white.withAlpha(0.14f));
+            g.fillRect(hdr.rect.getX(), hdr.rect.getY(), hdr.rect.getWidth(), 0.7f);
+            auto hf = FontStore::get(FontRole::CondBoldItalic, 8.9f);
+            const float availW = hdr.rect.getWidth() - 5.0f;
+            const float rawW = measureTextWidth(hf, hdr.title);
+            if (rawW > availW && rawW > 1.0f)
+                hf = hf.withHorizontalScale(std::max(0.72f, availW / rawW));
+            g.setColour(col::kInkBright);
+            g.setFont(hf);
+            g.drawText(hdr.title, hdr.rect.withTrimmedLeft(2.5f).withTrimmedRight(2.0f),
+                       juce::Justification::centredLeft, false);
+        }
+
+        // Row 0 blue right-side T-brackets + italic legends (A/B/C/D, Mix/Filter/Amp, 1/2)
+        for (int i = 0; i < 3; ++i) {
+            const auto& sw = switches_[static_cast<size_t>(i)];
+            const float bx = sw.rect.getRight() + 4.0f;
+            const float by = sw.rect.getY() + 1.0f;
+            const float bh = sw.rect.getHeight() - 2.0f;
+            g.setColour(col::kSeqBlue);
+            g.fillRect(bx, by, 1.8f, bh);
+            g.fillRect(bx, by, 5.0f, 1.6f);
+            g.fillRect(bx, by + bh - 1.6f, 5.0f, 1.6f);
+
+            const auto lines = juce::StringArray::fromLines(sw.bracket);
+            const float lineH = bh / static_cast<float>(std::max(1, lines.size()));
+            g.setColour(col::kInkMain);
+            g.setFont(FontStore::get(FontRole::Italic, lines.size() >= 4 ? 7.2f : 8.2f));
+            for (int li = 0; li < lines.size(); ++li) {
+                g.drawText(lines[li],
+                           juce::Rectangle<float>(bx + 6.5f, by + static_cast<float>(li) * lineH - 1.0f, 44.0f, lineH + 2.0f),
+                           juce::Justification::centredLeft, false);
             }
-            g.strokePath(grain, juce::PathStrokeType(1.0f));
         }
 
-        // Studio specular edge highlight + recessed inner seam shadow
-        g.setColour(juce::Colour(0x38FFCEA0));
-        g.fillRect(isLeft ? x + 2.0f : x + 23.0f, 0.0f, 1.5f, static_cast<float>(kLogicalH));
-        g.setColour(juce::Colour(0xB0000000));
-        g.fillRect(isLeft ? x + 24.0f : x, 0.0f, 2.0f, static_cast<float>(kLogicalH));
-    };
+        // Exact 5-stage Envelope schematic beside Select Mix/Filter/Amp
+        drawEnvelopeSchematic(g);
 
-    drawCheek(0.0f, true);
-    drawCheek(static_cast<float>(kLogicalW) - 26.0f, false);
+        // Waveform Mix 4 Sequential Blue concave-backed curved arrowheads + gimbal well
+        drawJoystickArrows(g);
+
+        // Balance & Master Volume italic labels + L/R and 0/10 end ticks
+        g.setColour(col::kInkMain);
+        g.setFont(FontStore::get(FontRole::Italic, 9.2f));
+        g.drawText("L", juce::Rectangle<float>(balanceKnobRect_.getX() - 4.0f, balanceKnobRect_.getBottom() - 6.0f, 14.0f, 12.0f),
+                   juce::Justification::centred, false);
+        g.drawText("R", juce::Rectangle<float>(balanceKnobRect_.getRight() - 10.0f, balanceKnobRect_.getBottom() - 6.0f, 14.0f, 12.0f),
+                   juce::Justification::centred, false);
+        g.drawText("Balance", juce::Rectangle<float>(balanceKnobRect_.getX() - 8.0f, balanceKnobRect_.getBottom() + 7.0f,
+                                                     balanceKnobRect_.getWidth() + 16.0f, 13.0f),
+                   juce::Justification::centred, false);
+
+        g.drawText("0", juce::Rectangle<float>(masterVolKnobRect_.getX() - 4.0f, masterVolKnobRect_.getBottom() - 6.0f, 14.0f, 12.0f),
+                   juce::Justification::centred, false);
+        g.drawText("10", juce::Rectangle<float>(masterVolKnobRect_.getRight() - 12.0f, masterVolKnobRect_.getBottom() - 6.0f, 18.0f, 12.0f),
+                   juce::Justification::centred, false);
+        g.drawText("Master Volume", juce::Rectangle<float>(masterVolKnobRect_.getX() - 18.0f, masterVolKnobRect_.getBottom() + 7.0f,
+                                                           masterVolKnobRect_.getWidth() + 36.0f, 13.0f),
+                   juce::Justification::centred, false);
+
+        // Data Entry recessed slot + exact 7 equal-width white ticks + italic label
+        drawDataEntryTicks(g);
+
+        // All 51 flush-left italic white switch legends directly beneath each cap (pitch-aware fit).
+        for (size_t i = 0; i < switches_.size(); ++i) {
+            const auto& sw = switches_[i];
+            const auto lines = juce::StringArray::fromLines(sw.label);
+            const bool isDigit = (lines.size() == 1 && lines[0].length() == 1 && lines[0][0] >= '0' && lines[0][0] <= '9');
+
+            // Compute clean horizontal clearance to the next switch on the same row.
+            float maxLabelW = 46.0f;
+            for (size_t j = 0; j < switches_.size(); ++j) {
+                if (i == j)
+                    continue;
+                const auto& other = switches_[j];
+                if (std::abs(other.rect.getY() - sw.rect.getY()) > 4.0f)
+                    continue;
+                const float dx = other.rect.getX() - sw.rect.getX();
+                if (dx > 0.0f)
+                    maxLabelW = std::min(maxLabelW, dx - 2.5f);
+            }
+            if (isDigit)
+                maxLabelW = sw.rect.getWidth();
+
+            g.setColour(col::kInkMain);
+            for (int li = 0; li < lines.size(); ++li) {
+                auto sf = FontStore::get(isDigit ? FontRole::SemiBoldItalic : FontRole::Italic, isDigit ? 10.0f : 8.1f);
+                if (!isDigit) {
+                    const float tw = measureTextWidth(sf, lines[li]);
+                    if (tw > maxLabelW && tw > 1.0f)
+                        sf = sf.withHorizontalScale(std::max(0.68f, maxLabelW / tw));
+                }
+                g.setFont(sf);
+                const float ly = sw.rect.getBottom() + 2.5f + static_cast<float>(li) * 8.8f;
+                const float lx = isDigit ? sw.rect.getX() : (sw.rect.getX() - 0.5f);
+                g.drawText(lines[li], juce::Rectangle<float>(lx, ly, maxLabelW, 10.0f),
+                           isDigit ? juce::Justification::centred : juce::Justification::centredLeft, false);
+            }
+        }
+
+        // Centered italic "Program" below inline 2-digit 7-segment window
+        g.setColour(col::kInkMain);
+        g.setFont(FontStore::get(FontRole::Italic, 9.2f));
+        g.drawText("Program", juce::Rectangle<float>(seg7Rect_.getX() - 8.0f, seg7Rect_.getBottom() + 3.0f,
+                                                     seg7Rect_.getWidth() + 16.0f, 12.0f),
+                   juce::Justification::centred, false);
+
+        // Far-right Cartridge Port recessed steel aperture & italic label
+        g.setColour(juce::Colour(0xFF0A0B0D));
+        g.fillRoundedRectangle(cartPortRect_, 2.0f);
+        g.setColour(juce::Colours::white.withAlpha(0.14f));
+        g.drawLine(cartPortRect_.getX(), cartPortRect_.getBottom() + 0.6f,
+                   cartPortRect_.getRight(), cartPortRect_.getBottom() + 0.6f, 0.9f);
+        g.setColour(col::kInkMain);
+        g.setFont(FontStore::get(FontRole::Italic, 9.2f));
+        g.drawText("Cartridge Port", juce::Rectangle<float>(cartPortRect_.getX(), cartPortRect_.getBottom() + 3.0f,
+                                                            cartPortRect_.getWidth(), 13.0f),
+                   juce::Justification::centred, false);
+
+        // Far-right 7x7 Modulation/Control Routing static silkscreen grid
+        drawRoutingMatrixStatic(g);
+    }
+
+    // Crisp dark metallic chassis rim
+    g.setColour(juce::Colour(0xFF090A0D));
+    g.drawRoundedRectangle(chassisRect_.reduced(0.5f), 3.0f, 1.2f);
 }
 
-void ProphetVsPanel::paintChassis(juce::Graphics& g) const {
-    juce::Rectangle<float> body(26.0f, 0.0f, 1308.0f, static_cast<float>(kLogicalH));
+void ProphetVsPanel::drawRearJackSilkscreen(juce::Graphics& g) const {
+    const float topY = 48.0f;
+    const float subY = 61.0f;
+    g.setColour(col::kInkMain.withAlpha(0.86f));
+    auto drawHeaderRule = [&](float x0, float x1, const char* title) {
+        const auto f = FontStore::get(FontRole::SemiBoldItalic, 8.2f);
+        g.setFont(f);
+        const float tw = measureTextWidth(f, title) + 8.0f;
+        const float cx = (x0 + x1) * 0.5f;
+        g.drawLine(x0, topY + 5.0f, cx - tw * 0.5f, topY + 5.0f, 0.8f);
+        g.drawLine(cx + tw * 0.5f, topY + 5.0f, x1, topY + 5.0f, 0.8f);
+        g.drawText(title, juce::Rectangle<float>(cx - tw * 0.5f, topY, tw, 11.0f),
+                   juce::Justification::centred, false);
+    };
 
-    // Studio overhead-lit brushed anodized charcoal-obsidian chassis
-    juce::ColourGradient bg(kChassisTop, 0.0f, 44.0f, kChassisBot, 0.0f, static_cast<float>(kLogicalH), false);
-    bg.addColour(0.55, juce::Colour(0xFF191D26));
-    g.setGradientFill(bg);
-    g.fillRect(body);
+    drawHeaderRule(728.0f, 892.0f, "FOOTSWITCHES");
+    drawHeaderRule(928.0f, 1152.0f, "MIDI");
+    drawHeaderRule(1188.0f, 1368.0f, "OUTPUT");
 
-    // Subtle horizontal brushed-metal micro-texture
-    for (int y = 46; y < kLogicalH; y += 3) {
-        g.setColour(((y / 3) & 1) ? juce::Colour(0x06FFFFFF) : juce::Colour(0x08000000));
-        g.fillRect(26.0f, static_cast<float>(y), 1308.0f, 1.0f);
-    }
+    g.setFont(FontStore::get(FontRole::Italic, 7.8f));
+    auto drawJack = [&](float x, const char* txt) {
+        g.fillEllipse(x, subY + 3.2f, 3.2f, 3.2f);
+        g.drawText(txt, juce::Rectangle<float>(x + 5.0f, subY, 96.0f, 11.0f),
+                   juce::Justification::centredLeft, false);
+    };
+    drawJack(734.0f, "AUX");
+    drawJack(782.0f, "ALTERNATE RELEASE");
 
-    // Subtle metallic side mounting bevels along walnut seams
-    g.setColour(juce::Colour(0x1CFFFFFF));
-    g.fillRect(26.0f, 44.0f, 1.2f, static_cast<float>(kLogicalH - 44));
-    g.fillRect(1332.8f, 44.0f, 1.2f, static_cast<float>(kLogicalH - 44));
+    drawJack(932.0f, "OUT/THRU");
+    g.drawText("OUT", juce::Rectangle<float>(992.0f, subY, 22.0f, 11.0f), juce::Justification::centredRight, false);
+    g.drawRect(1016.0f, subY + 2.6f, 8.0f, 5.2f, 0.8f);
+    g.drawText("THRU", juce::Rectangle<float>(1026.0f, subY, 28.0f, 11.0f), juce::Justification::centredLeft, false);
+    drawJack(1068.0f, "OUT");
+    drawJack(1112.0f, "IN");
 
-    // Bottom beveled aluminum front lip rail
-    juce::ColourGradient lip(juce::Colour(0xFF282E3A), 0.0f, 704.0f, juce::Colour(0xFF0E1015), 0.0f, 720.0f, false);
-    g.setGradientFill(lip);
-    g.fillRect(26.0f, 704.0f, 1308.0f, 16.0f);
-    g.setColour(juce::Colour(0x28FFFFFF));
-    g.fillRect(26.0f, 704.0f, 1308.0f, 1.0f);
-
-    // 4 subtle recessed chassis hex screws in corners
-    drawScrew(g, 33.0f, 52.0f, 3.6f);
-    drawScrew(g, 1327.0f, 52.0f, 3.6f);
-    drawScrew(g, 33.0f, 696.0f, 3.6f);
-    drawScrew(g, 1327.0f, 696.0f, 3.6f);
+    drawJack(1192.0f, "LEFT/PHONES");
+    drawJack(1284.0f, "RIGHT/MONO");
 }
 
-void ProphetVsPanel::paintTopBar(juce::Graphics& g) const {
-    juce::ColourGradient barGrad(juce::Colour(0xFF14171F), 0.0f, 0.0f, juce::Colour(0xFF0C0E13), 0.0f, 44.0f, false);
-    g.setGradientFill(barGrad);
-    g.fillRect(topBarRect_);
-
-    // Iconic 1986 Sequential Prophet VS Signature Pinstripe (Electric Cyan + Crimson accent)
-    g.setColour(kCyan.withAlpha(0.85f));
-    g.fillRect(26.0f, 42.5f, 1308.0f, 1.5f);
-    g.setColour(kCrimson.withAlpha(0.95f));
-    g.fillRect(26.0f, 42.5f, 312.0f, 1.5f);
-
-    // Vector Diamond Geometric Emblem (left of wordmark)
-    const float ex = 50.0f, ey = 21.5f, er = 10.5f;
-    juce::Path outerD, innerD;
-    outerD.startNewSubPath(ex, ey - er);
-    outerD.lineTo(ex + er, ey);
-    outerD.lineTo(ex, ey + er);
-    outerD.lineTo(ex - er, ey);
-    outerD.closeSubPath();
-    g.setColour(kCyan.withAlpha(0.22f));
-    g.fillPath(outerD);
-    g.setColour(kCyan);
-    g.strokePath(outerD, juce::PathStrokeType(1.6f));
-    g.setColour(kCrimson);
-    g.fillEllipse(ex - 2.6f, ey - 2.6f, 5.2f, 5.2f);
-
-    // Iconic Michroma Wordmark: razor-tight "PROPHET VS" + "OPENAM  |  VECTOR SYNTHESIZER"
-    auto wordFont = juce::Font(juce::FontOptions(tfMichroma_).withHeight(17.5f));
-    g.setFont(wordFont);
-    g.setColour(kTextBright);
-    g.drawText("PROPHET", 68, 5, 100, 22, juce::Justification::centredLeft);
-    g.setColour(kCyan);
-    g.drawText("VS", 162, 5, 44, 22, juce::Justification::centredLeft);
-
-    g.setFont(juce::Font(juce::FontOptions(tfArchivo_).withHeight(10.0f)));
-    g.setColour(kTextMuted);
-    g.drawText("OPENAM  |  VECTOR SYNTHESIZER", 69, 25, 230, 13, juce::Justification::centredLeft);
-
-    // Utility pill renderer
-    auto drawPill = [&](juce::Rectangle<float> r, const juce::String& txt, juce::Colour bg,
-                        juce::Colour border, juce::Colour textCol, float fontSize = 11.0f) {
-        juce::ColourGradient pg(bg.brighter(0.12f), r.getX(), r.getY(),
-                                bg.darker(0.14f), r.getX(), r.getBottom(), false);
-        g.setGradientFill(pg);
-        g.fillRoundedRectangle(r, 4.0f);
-        g.setColour(border);
-        g.drawRoundedRectangle(r, 4.0f, 1.0f);
-        g.setColour(textCol);
-        g.setFont(juce::Font(juce::FontOptions(tfArchivoSemi_).withHeight(fontSize)));
-        g.drawText(txt, r, juce::Justification::centred);
-    };
-
-    // Program Browser Pill (< | 00  VECTOR 1  ▾ | >)
-    drawPill(btnProgPrev_, "<", juce::Colour(0xFF202633), juce::Colour(0xFF394356), kTextBright, 13.0f);
-    juce::String progLabel = juce::String::formatted("%02d  ", snap_.currentProgram)
-                           + juce::String(snap_.programName).trim();
-    {
-        juce::ColourGradient pg(juce::Colour(0xFF152028), btnProgMenu_.getX(), btnProgMenu_.getY(),
-                                juce::Colour(0xFF0E161C), btnProgMenu_.getX(), btnProgMenu_.getBottom(), false);
-        g.setGradientFill(pg);
-        g.fillRoundedRectangle(btnProgMenu_, 4.0f);
-        g.setColour(kCyan.withAlpha(0.55f));
-        g.drawRoundedRectangle(btnProgMenu_, 4.0f, 1.0f);
-        g.setColour(kVfdLit);
-        g.setFont(juce::Font(juce::FontOptions(tfMono_).withHeight(12.5f)));
-        g.drawText(progLabel, btnProgMenu_.reduced(9, 0).withTrimmedRight(16.0f), juce::Justification::centredLeft);
-
-        // Crisp vector dropdown chevron triangle
-        float cx = btnProgMenu_.getRight() - 12.0f;
-        float cy = btnProgMenu_.getCentreY();
-        juce::Path chev;
-        chev.startNewSubPath(cx - 4.0f, cy - 2.0f);
-        chev.lineTo(cx + 4.0f, cy - 2.0f);
-        chev.lineTo(cx, cy + 3.0f);
-        chev.closeSubPath();
-        g.setColour(kCyan.withAlpha(0.85f));
-        g.fillPath(chev);
-    }
-    drawPill(btnProgNext_, ">", juce::Colour(0xFF202633), juce::Colour(0xFF394356), kTextBright, 13.0f);
-
-    // Live Hardware Silicon Status Badge
-    juce::Rectangle<float> statusR(594.0f, 9.0f, 132.0f, 26.0f);
-    g.setColour(juce::Colour(0xFF11141B));
-    g.fillRoundedRectangle(statusR, 4.0f);
-    g.setColour(juce::Colour(0xFF272E3C));
-    g.drawRoundedRectangle(statusR, 4.0f, 1.0f);
-    drawLedJewel(g, statusR.getX() + 12.0f, statusR.getCentreY(), 3.2f, snap_.romLoaded, kVfdLit);
-    g.setFont(juce::Font(juce::FontOptions(tfMono_).withHeight(10.0f)));
-    g.setColour(snap_.romLoaded ? kTextBright : kAmber);
-    g.drawText(snap_.romLoaded ? "MC68000 r1.2" : "NO ROM",
-               statusR.withTrimmedLeft(22.0f), juce::Justification::centredLeft);
-
-    // Action pills
-    drawPill(btnLoadRom_,   "LOAD ROM",  juce::Colour(0xFF212734), juce::Colour(0xFF3C465A), kTextBright);
-    drawPill(btnLoadSyx_,   "LOAD .SYX", juce::Colour(0xFF212734), juce::Colour(0xFF3C465A), kTextBright);
-    drawPill(btnSaveSyx_,   "SAVE .SYX", juce::Colour(0xFF212734), juce::Colour(0xFF3C465A), kTextBright);
-    drawPill(btnDacMode_,
-             snap_.authenticDac ? "DAC: 12-BIT 31K" : "DAC: HI-FI LIN",
-             snap_.authenticDac ? juce::Colour(0xFF173530) : juce::Colour(0xFF1C2C42),
-             snap_.authenticDac ? kVfdGlow : kIceBlue,
-             snap_.authenticDac ? kVfdLit : kIceBlue);
-    drawPill(btnInitPatch_, "INIT",  juce::Colour(0xFF262B36), juce::Colour(0xFF434C5E), kTextBright);
-    drawPill(btnPanic_,     "PANIC", juce::Colour(0xFF3E191D), kCrimson.withAlpha(0.8f), juce::Colour(0xFFFF9A9E));
-
-    // Compact Stereo Output Peak Meter
-    g.setColour(juce::Colour(0xFF0A0C10));
-    g.fillRoundedRectangle(meterRect_, 3.0f);
-    g.setColour(juce::Colour(0xFF2B3240));
-    g.drawRoundedRectangle(meterRect_, 3.0f, 1.0f);
-    auto drawBar = [&](float y, float pk) {
-        float norm = std::clamp(std::sqrt(pk) * 1.15f, 0.0f, 1.0f);
-        float bw = (meterRect_.getWidth() - 8.0f) * norm;
-        g.setColour(juce::Colour(0xFF19202B));
-        g.fillRoundedRectangle(meterRect_.getX() + 4.0f, y, meterRect_.getWidth() - 8.0f, 6.0f, 2.0f);
-        if (bw > 1.0f) {
-            juce::ColourGradient mg(kVfdLit, meterRect_.getX() + 4.0f, y,
-                                    kAmber, meterRect_.getRight() - 4.0f, y, false);
-            g.setGradientFill(mg);
-            g.fillRoundedRectangle(meterRect_.getX() + 4.0f, y, bw, 6.0f, 2.0f);
-        }
-    };
-    drawBar(meterRect_.getY() + 5.0f, snap_.peakL);
-    drawBar(meterRect_.getY() + 14.5f, snap_.peakR);
+void ProphetVsPanel::drawProphetEmblem(juce::Graphics& g) const {
+    const float x = upperBlueBar_.getX();
+    const float y = 55.0f;
+#if PVS_TRADEMARK_FREE
+    g.setColour(col::kInkBright);
+    g.setFont(FontStore::get(FontRole::BoldItalic, 30.0f));
+    g.drawText("OpenAM-ProphetVS", juce::Rectangle<float>(x, y, 360.0f, 34.0f),
+               juce::Justification::centredLeft, false);
+    g.setColour(col::kInkMain);
+    g.setFont(FontStore::get(FontRole::BoldItalic, 11.0f));
+    g.drawText("DIGITAL VECTOR SYNTHESIZER", juce::Rectangle<float>(x + 2.0f, y + 31.0f, 240.0f, 14.0f),
+               juce::Justification::centredLeft, false);
+#else
+    const auto fProphet = FontStore::get(FontRole::BoldItalic, 34.0f);
+    const auto fVs      = FontStore::get(FontRole::Italic, 34.0f);
+    g.setColour(col::kInkBright);
+    g.setFont(fProphet);
+    g.drawText("Prophet", juce::Rectangle<float>(x, y - 2.0f, 152.0f, 36.0f),
+               juce::Justification::centredLeft, false);
+    const float vsX = x + measureTextWidth(fProphet, "Prophet") + 8.0f;
+    g.setFont(fVs);
+    g.drawText("VS", juce::Rectangle<float>(vsX, y - 2.0f, 64.0f, 36.0f),
+               juce::Justification::centredLeft, false);
+    g.setColour(col::kInkMain);
+    g.setFont(FontStore::get(FontRole::BoldItalic, 11.2f));
+    g.drawText("DIGITAL VECTOR SYNTHESIZER", juce::Rectangle<float>(x + 2.0f, y + 31.5f, 240.0f, 14.0f),
+               juce::Justification::centredLeft, false);
+#endif
 }
 
-void ProphetVsPanel::paintVectorStage(juce::Graphics& g) const {
-    // Outer recessed brushed module panel
-    juce::ColourGradient panelBg(juce::Colour(0xFF181C24), vectorPanelRect_.getX(), vectorPanelRect_.getY(),
-                                 juce::Colour(0xFF12151C), vectorPanelRect_.getX(), vectorPanelRect_.getBottom(), false);
-    g.setGradientFill(panelBg);
-    g.fillRoundedRectangle(vectorPanelRect_, 7.0f);
-    g.setColour(kModuleBorder);
-    g.drawRoundedRectangle(vectorPanelRect_, 7.0f, 1.1f);
+void ProphetVsPanel::drawEnvelopeSchematic(juce::Graphics& g) const {
+    const auto r = envSchematicRect_;
+    const float baseY = r.getBottom() - 6.0f;
+    const float topLoopY = r.getY() + 3.0f;
+    const float midLoopY = r.getY() + 7.5f;
+    const float lowLoopY = r.getY() + 12.0f;
 
-    // Module Header Bar with cyan signature pinstripe
-    g.setColour(kCyan);
-    g.fillRoundedRectangle(vectorPanelRect_.getX() + 12.0f, vectorPanelRect_.getY() + 9.0f, 3.0f, 12.0f, 1.5f);
-    g.setFont(juce::Font(juce::FontOptions(tfArchivo_).withHeight(12.0f)));
-    g.setColour(kTextBright);
-    g.drawText("VECTOR MIXER  |  4x I-625 12-BIT",
-               vectorPanelRect_.getX() + 20.0f, vectorPanelRect_.getY() + 7.0f, 260.0f, 16.0f,
-               juce::Justification::centredLeft);
+    const float x0 = r.getX() + 14.0f;
+    const float x1 = r.getX() + 30.0f;
+    const float x2 = r.getX() + 44.0f;
+    const float x3 = r.getX() + 58.0f;
+    const float xOff = r.getX() + 74.0f;
+    const float x4 = r.getRight() - 10.0f;
 
-    // === 2D VECTOR JOYSTICK ARENA ===
-    juce::ColourGradient wellGrad(juce::Colour(0xFF0A0E14), joyRect_.getCentreX(), joyRect_.getCentreY(),
-                                  juce::Colour(0xFF05070B), joyRect_.getX(), joyRect_.getY(), true);
-    g.setGradientFill(wellGrad);
-    g.fillRoundedRectangle(joyRect_, 8.0f);
-    g.setColour(juce::Colour(0xFF283446));
-    g.drawRoundedRectangle(joyRect_, 8.0f, 1.4f);
+    const float y0 = baseY - 6.0f;
+    const float y1 = r.getY() + 14.0f;
+    const float y2 = r.getY() + 21.0f;
+    const float y3 = r.getY() + 17.5f;
 
-    const auto jc = joyRect_.getCentre();
-    const float jr = joyRect_.getWidth() * 0.375f;
+    g.setColour(col::kInkMain.withAlpha(0.86f));
+    // Baseline & Key-on vertical riser passing through (0) straight up to top Loop bar
+    g.drawLine(r.getX() + 4.0f, baseY, r.getRight() - 4.0f, baseY, 0.85f);
+    g.drawLine(x0, baseY + 2.0f, x0, topLoopY, 0.85f);
 
-    // Subtle radial coordinate grid + concentric intensity diamonds (25%, 50%, 75%, 100%)
-    for (int ring = 1; ring <= 4; ++ring) {
-        float rr = jr * (ring * 0.25f);
-        juce::Path d;
-        d.startNewSubPath(jc.x, jc.y - rr);
-        d.lineTo(jc.x + rr, jc.y);
-        d.lineTo(jc.x, jc.y + rr);
-        d.lineTo(jc.x - rr, jc.y);
-        d.closeSubPath();
-        g.setColour(ring == 4 ? kCyan.withAlpha(0.50f) : kCyan.withAlpha(0.14f));
-        g.strokePath(d, juce::PathStrokeType(ring == 4 ? 1.5f : 0.9f));
-    }
-    // Crosshair axes
-    g.setColour(kCyan.withAlpha(0.20f));
-    g.drawLine(jc.x - jr, jc.y, jc.x + jr, jc.y, 1.0f);
-    g.drawLine(jc.x, jc.y - jr, jc.x, jc.y + jr, 1.0f);
+    // 3 right-aligned stacked horizontal Loop bars aligning with (0), (1), (2) -> (3)
+    g.drawLine(x0, topLoopY, x3, topLoopY, 0.85f);
+    g.drawLine(x1, midLoopY, x3, midLoopY, 0.85f);
+    g.drawLine(x2, lowLoopY, x3, lowLoopY, 0.85f);
+    g.drawLine(x3, topLoopY, x3, y3, 0.75f);
 
-    // Live 5-Stage Mix Envelope Vector Trajectory (P0 -> P1 -> P2 -> P3 -> P4)
-    // Mapped strictly inside the Prophet VS L1 diamond (|x| + |y| <= 1) matching $0B4E!
-    {
-        auto mapEnvPt = [&](int pt) -> juce::Point<float> {
-            float ex = snap_.mixEnvX[pt];
-            float ey = snap_.mixEnvY[pt];
-            float l1 = std::abs(ex) + std::abs(ey);
-            if (l1 > 1.0f) { ex /= l1; ey /= l1; }
-            return { jc.x + ex * (jr * 0.92f), jc.y - ey * (jr * 0.92f) };
-        };
-        juce::Path envPath;
-        for (int pt = 0; pt < 5; ++pt) {
-            auto p = mapEnvPt(pt);
-            if (pt == 0) envPath.startNewSubPath(p.x, p.y);
-            else         envPath.lineTo(p.x, p.y);
-        }
-        float dashes[2] = { 4.0f, 3.0f };
-        juce::Path dashed;
-        juce::PathStrokeType(1.3f).createDashedStroke(dashed, envPath, dashes, 2);
-        g.setColour(kAmber.withAlpha(0.68f));
-        g.fillPath(dashed);
+    // Envelope segments (0)->(1)->(2)->(3)->sustain plateau -> concave exponential release to baseline left of (4)
+    juce::Path env;
+    env.startNewSubPath(x0, y0);
+    env.lineTo(x1, y1);
+    env.lineTo(x2, y2);
+    env.lineTo(x3, y3);
+    env.lineTo(xOff, y3);
+    env.quadraticTo(xOff + 4.5f, baseY - 1.5f, x4 - 4.0f, baseY);
+    g.strokePath(env, juce::PathStrokeType(1.05f));
 
-        for (int pt = 0; pt < 5; ++pt) {
-            auto p = mapEnvPt(pt);
-            g.setColour(kAmber.withAlpha(0.28f));
-            g.fillEllipse(p.x - 5.0f, p.y - 5.0f, 10.0f, 10.0f);
-            g.setColour(kAmber);
-            g.fillEllipse(p.x - 2.6f, p.y - 2.6f, 5.2f, 5.2f);
-        }
+    // 3-dash vertical Key off marker
+    for (int d = 0; d < 3; ++d) {
+        const float dy = r.getY() + 13.0f + static_cast<float>(d) * 6.0f;
+        g.drawLine(xOff, dy, xOff, dy + 3.2f, 0.8f);
     }
 
-    // Live Animated Active-Voice Vector Cloud (computed directly from live CEM5510 gains!)
-    std::array<float, 4> avgMix{};
-    int activeCnt = 0;
-    for (int v = 0; v < 8; ++v) {
-        if ((snap_.activeVoiceMask & (1u << v)) == 0) continue;
-        float gA = snap_.voiceMix[v][0];
-        float gB = snap_.voiceMix[v][1];
-        float gC = snap_.voiceMix[v][2];
-        float gD = snap_.voiceMix[v][3];
-        avgMix[0] += gA; avgMix[1] += gB; avgMix[2] += gC; avgMix[3] += gD;
-        ++activeCnt;
-
-        // Diamond coordinate from A(Left), B(Top), C(Right), D(Bottom)
-        float vx = jc.x + (gC - gA) * jr;
-        float vy = jc.y - (gB - gD) * jr;
-        g.setColour(kVfdLit.withAlpha(0.28f));
-        g.fillEllipse(vx - 8.5f, vy - 8.5f, 17.0f, 17.0f);
-        g.setColour(kVfdLit);
-        g.fillEllipse(vx - 3.5f, vy - 3.5f, 7.0f, 7.0f);
-    }
-    if (activeCnt > 0) {
-        for (int o = 0; o < 4; ++o) avgMix[o] /= static_cast<float>(activeCnt);
-    } else {
-        // Fallback preview from joystick position when idle
-        for (int o = 0; o < 4; ++o) avgMix[o] = snap_.voiceMix[0][o];
+    // Circled point markers (0)..(4)
+    const std::array<juce::Point<float>, 5> pts = {{
+        { x0, y0 }, { x1, y1 }, { x2, y2 }, { x3, y3 }, { x4, baseY - 2.0f }
+    }};
+    g.setFont(FontStore::get(FontRole::SemiCondBold, 6.8f));
+    for (int i = 0; i < 5; ++i) {
+        const auto p = pts[static_cast<size_t>(i)];
+        g.setColour(col::kChassisBase);
+        g.fillEllipse(p.x - 4.1f, p.y - 4.1f, 8.2f, 8.2f);
+        g.setColour(col::kInkBright);
+        g.drawEllipse(p.x - 4.1f, p.y - 4.1f, 8.2f, 8.2f, 0.75f);
+        g.drawText(juce::String(i), juce::Rectangle<float>(p.x - 4.1f, p.y - 4.2f, 8.2f, 8.4f),
+                   juce::Justification::centred, false);
     }
 
-    // Glowing Corner Oscillator Labels: A (Left), B (Top), C (Right), D (Bottom)
-    const struct { const char* lbl; float x; float y; float mix; } corners[4] = {
-        { "A", joyRect_.getX() + 18.0f,      jc.y,                          avgMix[0] },
-        { "B", jc.x,                         joyRect_.getY() + 17.0f,       avgMix[1] },
-        { "C", joyRect_.getRight() - 18.0f,  jc.y,                          avgMix[2] },
-        { "D", jc.x,                         joyRect_.getBottom() - 17.0f,  avgMix[3] },
+    g.setFont(FontStore::get(FontRole::Italic, 7.0f));
+    g.drawText("Loop", juce::Rectangle<float>(x3 + 3.0f, topLoopY - 2.5f, 26.0f, 9.0f),
+               juce::Justification::centredLeft, false);
+    g.drawText("Key on", juce::Rectangle<float>(x0 - 12.0f, baseY + 0.5f, 34.0f, 8.5f),
+               juce::Justification::centredLeft, false);
+    g.drawText("Key off", juce::Rectangle<float>(xOff - 14.0f, baseY + 0.5f, 34.0f, 8.5f),
+               juce::Justification::centredLeft, false);
+}
+
+void ProphetVsPanel::drawJoystickArrows(juce::Graphics& g) const {
+    const auto c = joystickRect_.getCentre();
+    const float wellR = 23.0f;
+
+    // 4 Sequential Blue concave-backed curved arrowheads (A left, B top, C right, D bottom)
+    static constexpr float kAngles[4] = {
+        -juce::MathConstants<float>::halfPi, // A left
+        0.0f,                                // B top
+        juce::MathConstants<float>::halfPi,  // C right
+        juce::MathConstants<float>::pi       // D bottom
     };
-    g.setFont(juce::Font(juce::FontOptions(tfMichroma_).withHeight(12.5f)));
+    static constexpr const char* kLetters[4] = { "A", "B", "C", "D" };
+    const float tipR = 45.0f;
+    const float wingR = 32.0f;
+    const float notchR = 35.5f;
+
     for (int i = 0; i < 4; ++i) {
-        float glow = std::clamp(corners[i].mix * 1.4f, 0.15f, 1.0f);
-        juce::Colour col = kTextMuted.interpolatedWith(kCyan, glow);
-        if (glow > 0.35f) {
-            g.setColour(kCyan.withAlpha(glow * 0.28f));
-            g.fillEllipse(corners[i].x - 12.0f, corners[i].y - 12.0f, 24.0f, 24.0f);
-        }
-        g.setColour(col);
-        g.drawText(corners[i].lbl,
-                   juce::Rectangle<float>(corners[i].x - 14.0f, corners[i].y - 10.0f, 28.0f, 20.0f),
-                   juce::Justification::centred);
+        const float a = kAngles[i];
+        auto polar = [&](float ang, float rad) -> juce::Point<float> {
+            return { c.x + std::sin(ang) * rad, c.y - std::cos(ang) * rad };
+        };
+        juce::Path arrow;
+        arrow.startNewSubPath(polar(a, tipR));
+        arrow.lineTo(polar(a + 0.25f, wingR));
+        arrow.quadraticTo(polar(a, notchR), polar(a - 0.25f, wingR));
+        arrow.closeSubPath();
+        g.setColour(col::kSeqBlue);
+        g.fillPath(arrow);
+
+        const auto lp = polar(a, tipR + 9.5f);
+        g.setColour(col::kInkBright);
+        g.setFont(FontStore::get(FontRole::BoldItalic, 10.5f));
+        g.drawText(kLetters[i], juce::Rectangle<float>(lp.x - 8.0f, lp.y - 7.0f, 16.0f, 14.0f),
+                   juce::Justification::centred, false);
     }
 
-    // === 3D SCULPTED HARDWARE VECTOR JOYSTICK ===
-    // Center rubber gimbal boot ring
-    g.setColour(juce::Colour(0xFF141820));
-    g.fillEllipse(jc.x - 18.0f, jc.y - 18.0f, 36.0f, 36.0f);
-    g.setColour(juce::Colour(0xFF283142));
-    g.drawEllipse(jc.x - 18.0f, jc.y - 18.0f, 36.0f, 36.0f, 1.2f);
+    // Sharp circular dark gimbal aperture in powder-coated steel
+    g.setColour(juce::Colours::black.withAlpha(0.75f));
+    g.fillEllipse(c.x - wellR - 1.5f, c.y - wellR - 1.5f, (wellR + 1.5f) * 2.0f, (wellR + 1.5f) * 2.0f);
+    g.setColour(juce::Colour(0xFF07080A));
+    g.fillEllipse(c.x - wellR, c.y - wellR, wellR * 2.0f, wellR * 2.0f);
+    g.setColour(juce::Colours::white.withAlpha(0.14f));
+    g.drawEllipse(c.x - wellR - 0.8f, c.y - wellR - 0.8f, (wellR + 0.8f) * 2.0f, (wellR + 0.8f) * 2.0f, 0.9f);
 
-    float jpx = jc.x + snap_.joyX * jr;
-    float jpy = jc.y - snap_.joyY * jr;
+    // Italic "Waveform Mix" label directly beneath D arrow
+    g.setColour(col::kInkMain);
+    g.setFont(FontStore::get(FontRole::Italic, 9.4f));
+    g.drawText("Waveform Mix", juce::Rectangle<float>(joystickRect_.getX() - 6.0f, joystickRect_.getBottom() + 12.0f,
+                                                      joystickRect_.getWidth() + 12.0f, 14.0f),
+               juce::Justification::centred, false);
+}
 
-    // Metallic shaft connecting gimbal center to thumb cap
-    g.setColour(juce::Colour(0xAA000000));
-    g.drawLine(jc.x + 2.0f, jc.y + 4.0f, jpx + 3.0f, jpy + 5.0f, 6.5f);
-    g.setColour(juce::Colour(0xFF7B8596));
-    g.drawLine(jc.x, jc.y, jpx, jpy, 5.0f);
-    g.setColour(juce::Colour(0x80FFFFFF));
-    g.drawLine(jc.x - 1.0f, jc.y - 1.0f, jpx - 1.0f, jpy - 1.0f, 1.5f);
+void ProphetVsPanel::drawDataEntryTicks(juce::Graphics& g) const {
+    const float cx = dataSliderRect_.getCentreX();
+    const float slotTop = dataSliderRect_.getY() + 10.0f;
+    const float slotBot = dataSliderRect_.getBottom() - 12.0f;
+    const float slotW = 5.4f;
+    const float tickHalf = 13.5f;
 
-    // Joystick cap cast shadow
-    g.setColour(juce::Colour(0x99000000));
-    g.fillEllipse(jpx - 16.0f + 3.0f, jpy - 16.0f + 5.0f, 32.0f, 32.0f);
-
-    // Outer machined brushed aluminum collar
-    juce::ColourGradient collar(juce::Colour(0xFF6B7485), jpx - 14.0f, jpy - 14.0f,
-                                juce::Colour(0xFF1C2029), jpx + 14.0f, jpy + 14.0f, false);
-    g.setGradientFill(collar);
-    g.fillEllipse(jpx - 16.0f, jpy - 16.0f, 32.0f, 32.0f);
-    g.setColour(juce::Colour(0x50FFFFFF));
-    g.drawEllipse(jpx - 16.0f, jpy - 16.0f, 32.0f, 32.0f, 1.0f);
-
-    // Inner concave crimson-anodized Sequential thumb dome
-    juce::ColourGradient dome(juce::Colour(0xFFFF5A62), jpx - 5.0f, jpy - 6.0f,
-                              juce::Colour(0xFF7A141B), jpx + 10.0f, jpy + 10.0f, true);
-    g.setGradientFill(dome);
-    g.fillEllipse(jpx - 11.5f, jpy - 11.5f, 23.0f, 23.0f);
-    g.setColour(juce::Colour(0x55FFFFFF));
-    g.fillEllipse(jpx - 5.5f, jpy - 6.5f, 6.5f, 4.0f);
-
-    // === 4 LIVE CORNER 12-BIT WAVEFORM TILES (OSC A, B, C, D) ===
-    static constexpr const char* kOscNames[4] = { "A", "B", "C", "D" };
-    for (int o = 0; o < 4; ++o) {
-        const auto& tr = waveTileRects_[o];
-        float gain = std::clamp(avgMix[o], 0.0f, 1.0f);
-
-        g.setColour(juce::Colour(0xFF0A0E14));
-        g.fillRoundedRectangle(tr, 4.0f);
-        g.setColour(kModuleBorder.interpolatedWith(kCyan, gain * 0.75f));
-        g.drawRoundedRectangle(tr, 4.0f, 1.0f);
-
-        // Header: "A  W33"
-        g.setFont(juce::Font(juce::FontOptions(tfArchivo_).withHeight(10.0f)));
-        g.setColour(kCyan);
-        g.drawText(kOscNames[o], tr.getX() + 5.0f, tr.getY() + 2.0f, 14.0f, 12.0f, juce::Justification::centredLeft);
-        g.setFont(juce::Font(juce::FontOptions(tfMono_).withHeight(9.5f)));
-        g.setColour(kTextMuted);
-        juce::String wStr = (snap_.oscWave[o] == 127) ? "NOIS" : juce::String::formatted("W%03d", snap_.oscWave[o]);
-        g.drawText(wStr, tr.getX() + 18.0f, tr.getY() + 2.0f, tr.getWidth() - 22.0f, 12.0f, juce::Justification::centredRight);
-
-        // Live 128-sample 12-bit waveform trace from 68000 Wave ROM / User RAM!
-        juce::Rectangle<float> wr(tr.getX() + 4.0f, tr.getY() + 15.0f, tr.getWidth() - 8.0f, 30.0f);
-        g.setColour(juce::Colour(0x18FFFFFF));
-        g.drawHorizontalLine(static_cast<int>(wr.getCentreY()), wr.getX(), wr.getRight());
-        juce::Path wp;
-        for (int k = 0; k < 128; k += 2) {
-            float x = wr.getX() + wr.getWidth() * (k / 126.0f);
-            float y = wr.getCentreY() - snap_.cornerWaves[o][k] * (wr.getHeight() * 0.44f);
-            if (k == 0) wp.startNewSubPath(x, y);
-            else        wp.lineTo(x, y);
+    // Exact 7 evenly spaced equal-width white horizontal ticks:
+    // top tick at slot top, 5 split ticks straddling slot, bottom tick continuous below slot.
+    g.setColour(col::kInkMain.withAlpha(0.88f));
+    for (int i = 0; i < 7; ++i) {
+        const float t = static_cast<float>(i) / 6.0f;
+        const float ty = slotTop + t * (slotBot - slotTop);
+        if (i == 0) {
+            g.drawLine(cx - tickHalf, slotTop - 2.5f, cx + tickHalf, slotTop - 2.5f, 1.15f);
+            continue;
         }
-        juce::Colour waveCol = kCyan.withAlpha(0.45f + 0.55f * gain);
-        g.setColour(waveCol.withAlpha(0.25f));
-        g.strokePath(wp, juce::PathStrokeType(3.0f));
-        g.setColour(waveCol);
-        g.strokePath(wp, juce::PathStrokeType(1.3f));
-
-        // Bottom CEM5510 live gain meter bar
-        float barY = tr.getBottom() - 7.0f;
-        g.setColour(juce::Colour(0xFF17202C));
-        g.fillRoundedRectangle(tr.getX() + 4.0f, barY, tr.getWidth() - 8.0f, 3.5f, 1.5f);
-        g.setColour(kVfdLit);
-        g.fillRoundedRectangle(tr.getX() + 4.0f, barY, (tr.getWidth() - 8.0f) * gain, 3.5f, 1.5f);
+        if (i == 6) {
+            g.drawLine(cx - tickHalf, slotBot + 3.0f, cx + tickHalf, slotBot + 3.0f, 1.15f);
+            continue;
+        }
+        g.drawLine(cx - tickHalf, ty, cx - slotW * 0.5f - 2.5f, ty, 1.05f);
+        g.drawLine(cx + slotW * 0.5f + 2.5f, ty, cx + tickHalf, ty, 1.05f);
     }
 
-    // === CEM3379 ANALOG FILTER & SYNTHESIS SUMMARY STRIP ===
-    g.setColour(juce::Colour(0xFF0C1017));
-    g.fillRoundedRectangle(filterStripRect_, 5.0f);
-    g.setColour(juce::Colour(0xFF283242));
-    g.drawRoundedRectangle(filterStripRect_, 5.0f, 1.0f);
+    // Deep vertical dust-sealed steel slot
+    const juce::Rectangle<float> slot(cx - slotW * 0.5f, slotTop, slotW, slotBot - slotTop);
+    g.setColour(juce::Colour(0xFF07080A));
+    g.fillRoundedRectangle(slot, 1.5f);
+    g.setColour(juce::Colours::white.withAlpha(0.16f));
+    g.drawLine(slot.getRight() + 0.5f, slot.getY(), slot.getRight() + 0.5f, slot.getBottom(), 0.8f);
 
-    // Live 24 dB/oct CEM3379 frequency response curve plot on left side of strip
-    juce::Rectangle<float> fr(filterStripRect_.getX() + 8.0f, filterStripRect_.getY() + 8.0f, 118.0f, 44.0f);
-    g.setColour(juce::Colour(0xFF070A0F));
-    g.fillRoundedRectangle(fr, 3.0f);
-    {
-        float cutNorm = std::clamp(snap_.cutoff / 99.0f, 0.02f, 0.98f);
-        float resNorm = std::clamp(snap_.resonance / 99.0f, 0.0f, 1.0f);
-        juce::Path fp, fillP;
-        const int steps = 48;
-        for (int i = 0; i <= steps; ++i) {
-            float u = i / static_cast<float>(steps);
-            float fRatio = std::pow(2.0f, (u - cutNorm) * 7.5f);
-            float q = 0.707f + resNorm * 5.2f;
-            float mag = 1.0f / std::sqrt(std::pow(1.0f - fRatio * fRatio, 2.0f) + std::pow(fRatio / q, 2.0f));
-            // 4-pole rolloff above cutoff
-            if (fRatio > 1.0f) mag /= (1.0f + (fRatio - 1.0f) * (fRatio - 1.0f) * 1.4f);
-            float db = std::clamp(20.0f * std::log10(std::max(mag, 0.01f)), -28.0f, 14.0f);
-            float yNorm = (db + 28.0f) / 42.0f;
-            float x = fr.getX() + 3.0f + (fr.getWidth() - 6.0f) * u;
-            float y = fr.getBottom() - 3.0f - (fr.getHeight() - 6.0f) * yNorm;
-            if (i == 0) {
-                fp.startNewSubPath(x, y);
-                fillP.startNewSubPath(x, fr.getBottom() - 2.0f);
-                fillP.lineTo(x, y);
-            } else {
-                fp.lineTo(x, y);
-                fillP.lineTo(x, y);
-            }
-        }
-        fillP.lineTo(fr.getRight() - 3.0f, fr.getBottom() - 2.0f);
-        fillP.closeSubPath();
-        g.setColour(kAmber.withAlpha(0.18f));
-        g.fillPath(fillP);
-        g.setColour(kAmber);
-        g.strokePath(fp, juce::PathStrokeType(1.6f));
+    g.setColour(col::kInkMain);
+    g.setFont(FontStore::get(FontRole::Italic, 9.2f));
+    g.drawText("Data Entry", juce::Rectangle<float>(dataSliderRect_.getX() - 10.0f, dataSliderRect_.getBottom() + 5.0f,
+                                                    dataSliderRect_.getWidth() + 20.0f, 13.0f),
+               juce::Justification::centred, false);
+}
+
+void ProphetVsPanel::drawRoutingMatrixStatic(juce::Graphics& g) const {
+    const auto r = routingMatrixRect_;
+    const float gridX = r.getX() + 58.0f;
+    const float gridY = r.getY() + 48.0f;
+    const float cellW = 14.0f;
+    const float cellH = 12.5f;
+    const float gridW = cellW * 7.0f;
+    const float gridH = cellH * 7.0f;
+
+    // Title above chart
+    g.setColour(col::kInkMain);
+    g.setFont(FontStore::get(FontRole::SemiBoldItalic, 8.6f));
+    g.drawText("Modulation/Control Routing", juce::Rectangle<float>(r.getX(), r.getY() - 2.0f, r.getWidth(), 12.0f),
+               juce::Justification::centred, false);
+
+    g.setFont(FontStore::get(FontRole::Italic, 7.0f));
+    g.setColour(col::kInkMuted);
+    g.drawText("DESTINATION", juce::Rectangle<float>(gridX, r.getY() + 10.0f, gridW, 10.0f),
+               juce::Justification::centred, false);
+
+    static constexpr const char* kDestNames[7] = { "Freq", "Filter", "Mix", "LFO", "Amp", "Pan", "Chorus" };
+    static constexpr const char* kSrcNames[7]  = { "LFO 1", "LFO 2", "Pressure", "Velocity", "Keyboard", "Filter Env", "Mod Wheel" };
+
+    // 45-degree angled column labels & crisp leader ticks
+    g.setFont(FontStore::get(FontRole::Italic, 7.6f));
+    for (int c = 0; c < 7; ++c) {
+        const float cx = gridX + (static_cast<float>(c) + 0.5f) * cellW;
+        g.setColour(col::kInkMain.withAlpha(0.75f));
+        g.drawLine(cx, gridY, cx, gridY - 5.0f, 0.65f);
+        juce::Graphics::ScopedSaveState ss(g);
+        g.addTransform(juce::AffineTransform::rotation(-0.785398f, cx, gridY - 6.0f));
+        g.setColour(col::kInkMain);
+        g.drawText(kDestNames[c], juce::Rectangle<float>(cx - 2.0f, gridY - 14.0f, 40.0f, 10.0f),
+                   juce::Justification::centredLeft, false);
     }
 
-    // Live numeric telemetry readouts beside filter curve
-    auto drawStat = [&](float x, float y, const char* k, const juce::String& v, juce::Colour col) {
-        g.setFont(juce::Font(juce::FontOptions(tfArchivo_).withHeight(9.5f)));
-        g.setColour(kTextMuted);
-        g.drawText(k, juce::Rectangle<float>(x, y, 52.0f, 11.0f), juce::Justification::centredLeft);
-        g.setFont(juce::Font(juce::FontOptions(tfMono_).withHeight(12.5f)));
-        g.setColour(col);
-        g.drawText(v, juce::Rectangle<float>(x, y + 11.0f, 52.0f, 15.0f), juce::Justification::centredLeft);
+    // Vertical "S O U R C E" on far left + 7 row names
+    static constexpr const char* kSrcLetters = "SOURCE";
+    g.setFont(FontStore::get(FontRole::Italic, 6.8f));
+    g.setColour(col::kInkMuted);
+    for (int k = 0; k < 6; ++k) {
+        g.drawText(juce::String::charToString(static_cast<juce::juce_wchar>(kSrcLetters[k])),
+                   juce::Rectangle<float>(r.getX(), gridY + 4.0f + static_cast<float>(k) * 13.5f, 10.0f, 11.0f),
+                   juce::Justification::centred, false);
+    }
+
+    g.setFont(FontStore::get(FontRole::Italic, 7.8f));
+    for (int row = 0; row < 7; ++row) {
+        const float ry = gridY + static_cast<float>(row) * cellH;
+        g.setColour(col::kInkMain);
+        g.drawText(kSrcNames[row], juce::Rectangle<float>(r.getX() + 10.0f, ry, 45.0f, cellH),
+                   juce::Justification::centredRight, false);
+        g.setColour(juce::Colours::white.withAlpha(0.18f));
+        g.drawLine(gridX, ry, gridX + gridW, ry, 0.55f);
+    }
+    g.setColour(juce::Colours::white.withAlpha(0.18f));
+    g.drawLine(gridX, gridY + gridH, gridX + gridW, gridY + gridH, 0.55f);
+    for (int c = 0; c <= 7; ++c) {
+        const float gx = gridX + static_cast<float>(c) * cellW;
+        g.drawLine(gx, gridY, gx, gridY + gridH, 0.55f);
+    }
+
+    // Base silkscreen dots for all 28 valid intersections
+    for (int row = 0; row < 7; ++row) {
+        for (int colIdx = 0; colIdx < 7; ++colIdx) {
+            if (!kRoutingDotExists[row][colIdx])
+                continue;
+            const float cx = gridX + (static_cast<float>(colIdx) + 0.5f) * cellW;
+            const float cy = gridY + (static_cast<float>(row) + 0.5f) * cellH;
+            g.setColour(col::kInkMain.withAlpha(0.65f));
+            g.fillEllipse(cx - 2.0f, cy - 2.0f, 4.0f, 4.0f);
+        }
+    }
+}
+
+void ProphetVsPanel::drawUtilityBar(juce::Graphics& g) const {
+    const juce::Rectangle<float> bar(0.0f, 0.0f, static_cast<float>(kLogicalW), static_cast<float>(kUtilityH));
+    juce::ColourGradient bg(col::kUtilityBarTop, 0.0f, 0.0f, col::kUtilityBarBot, 0.0f, bar.getBottom(), false);
+    g.setGradientFill(bg);
+    g.fillRect(bar);
+    g.setColour(col::kSeqBlue.withAlpha(0.55f));
+    g.fillRect(0.0f, bar.getBottom() - 1.2f, bar.getWidth(), 1.2f);
+
+    // Left badge
+    g.setColour(col::kSeqBlueLit);
+    g.fillRoundedRectangle(10.0f, 8.0f, 4.0f, 18.0f, 1.5f);
+    g.setColour(col::kInkBright);
+    g.setFont(FontStore::get(FontRole::BoldItalic, 12.2f));
+    g.drawText("OpenAM-ProphetVS", juce::Rectangle<float>(19.0f, 5.0f, 122.0f, 24.0f),
+               juce::Justification::centredLeft, false);
+
+    auto drawPill = [&](juce::Rectangle<float> r, const juce::String& text,
+                        bool active, bool hovered, juce::Colour accent = col::kSeqBlue) {
+        g.setColour(active ? accent.withAlpha(0.88f)
+                           : (hovered ? juce::Colour(0xFF282D36) : juce::Colour(0xFF1D2026)));
+        g.fillRoundedRectangle(r, 3.0f);
+        g.setColour(active ? accent.brighter(0.25f)
+                           : (hovered ? accent.withAlpha(0.80f) : juce::Colour(0xFF333944)));
+        g.drawRoundedRectangle(r.reduced(0.5f), 3.0f, 0.9f);
+        g.setColour(active ? juce::Colours::white : col::kInkMain);
+        g.setFont(FontStore::get(FontRole::SemiCondBold, 10.6f));
+        g.drawText(text, r.reduced(4.0f, 0.0f), juce::Justification::centred, false);
     };
-    float sx = filterStripRect_.getX() + 136.0f;
-    float sy0 = filterStripRect_.getY() + 6.0f;
-    float sy1 = filterStripRect_.getY() + 31.0f;
-    drawStat(sx + 0.0f,   sy0, "CUTOFF",  juce::String::formatted("%02d", snap_.cutoff), kAmber);
-    drawStat(sx + 56.0f,  sy0, "RESON",   juce::String::formatted("%02d", snap_.resonance), kAmber);
-    drawStat(sx + 112.0f, sy0, "FIL ENV", juce::String::formatted("%02d", snap_.filterEnvAmt), kAmber);
-    drawStat(sx + 168.0f, sy0, "CHORUS",
-             (snap_.ledChorusL && snap_.ledChorusR) ? "L+R" : (snap_.ledChorusL ? "LEFT" : (snap_.ledChorusR ? "RGHT" : "OFF")),
-             kVfdLit);
-    drawStat(sx + 0.0f,   sy1, "LFO 1",   juce::String::formatted("%02d", snap_.lfo1Rate), kIceBlue);
-    drawStat(sx + 56.0f,  sy1, "LFO 2",   juce::String::formatted("%02d", snap_.lfo2Rate), kIceBlue);
-    drawStat(sx + 112.0f, sy1, "UNISON",  snap_.unisonDetune > 0 ? juce::String::formatted("D%d", snap_.unisonDetune) : "OFF", kCyan);
-    drawStat(sx + 168.0f, sy1, "MODE",    snap_.kbMode == 0 ? "SNGL" : (snap_.kbMode == 1 ? "SPLT" : "DUBL"), kCyan);
+
+    auto drawChevron = [&](float cx, float cy, bool up, juce::Colour c) {
+        juce::Path tri;
+        if (up) {
+            tri.startNewSubPath(cx - 3.2f, cy + 1.8f);
+            tri.lineTo(cx, cy - 2.0f);
+            tri.lineTo(cx + 3.2f, cy + 1.8f);
+        }
+        if (!up) {
+            tri.startNewSubPath(cx - 3.2f, cy - 1.8f);
+            tri.lineTo(cx, cy + 2.0f);
+            tri.lineTo(cx + 3.2f, cy - 1.8f);
+        }
+        tri.closeSubPath();
+        g.setColour(c);
+        g.fillPath(tri);
+    };
+
+    // Bank selector button (strip parenthetical suffixes so title never clips awkwardly)
+    const auto& banks = OpenAmProphetVsProcessor::bundledBanks();
+    const int activeIdx = snap_.ledCart ? snap_.activeCartBankIdx : snap_.activeBankIdx;
+    juce::String bankLabel = "SCI Factory Set 1";
+    if (activeIdx >= 0 && activeIdx < static_cast<int>(banks.size()))
+        bankLabel = banks[static_cast<size_t>(activeIdx)].displayName;
+    const int parenPos = bankLabel.indexOfChar('(');
+    if (parenPos > 0)
+        bankLabel = bankLabel.substring(0, parenPos).trim();
+    const auto bankR = getBankButtonRect();
+    drawPill(bankR, "", false, hoverBankBtn_);
+    g.setColour(col::kInkMain);
+    g.setFont(FontStore::get(FontRole::SemiCondBold, 10.5f));
+    g.drawText((snap_.ledCart ? "CRT: " : "INT: ") + bankLabel,
+               bankR.withTrimmedLeft(7.0f).withTrimmedRight(16.0f), juce::Justification::centredLeft, true);
+    drawChevron(bankR.getRight() - 9.0f, bankR.getCentreY(), false, col::kInkMuted);
+
+    // Patch stepper < [INT 00] ZENNY 1 >
+    drawPill(getPatchStepRect(false), "<", heldPatchStep_ == 0, hoverPatchStep_ == 0);
+    drawPill(getPatchStepRect(true),  ">", heldPatchStep_ == 1, hoverPatchStep_ == 1);
+
+    const auto banner = getPatchBannerRect();
+    g.setColour(hoverPatchBanner_ ? juce::Colour(0xFF142229) : juce::Colour(0xFF0D1419));
+    g.fillRoundedRectangle(banner, 3.0f);
+    g.setColour(hoverPatchBanner_ ? col::kLcdLitCenter.withAlpha(0.80f) : col::kSeqBlue.withAlpha(0.55f));
+    g.drawRoundedRectangle(banner.reduced(0.5f), 3.0f, 0.9f);
+    const juce::String progNum = juce::String(snap_.currentProgram).paddedLeft('0', 2);
+    const juce::String patchTxt = juce::String(snap_.ledCart ? "[CRT " : "[INT ") + progNum + "] "
+                                + juce::String(snap_.programName).trim()
+                                + (proc_.isPatchDirty() ? "*" : "");
+    g.setColour(col::kLcdLitCenter);
+    g.setFont(FontStore::get(FontRole::Mono, 10.8f));
+    g.drawText(patchTxt, banner.reduced(6.0f, 0.0f), juce::Justification::centredLeft, false);
+
+    // Compact ROM status indicator pill
+    const juce::Rectangle<float> romPill(572.0f, 7.0f, 74.0f, 20.0f);
+    g.setColour(snap_.romLoaded ? juce::Colour(0xFF132A24) : juce::Colour(0xFF2B2214));
+    g.fillRoundedRectangle(romPill, 10.0f);
+    g.setColour(snap_.romLoaded ? col::kLcdLitCenter.withAlpha(0.75f) : juce::Colour(0xFFE8AD4A).withAlpha(0.85f));
+    g.drawRoundedRectangle(romPill.reduced(0.5f), 10.0f, 0.85f);
+    g.fillEllipse(romPill.getX() + 7.0f, romPill.getCentreY() - 3.0f, 6.0f, 6.0f);
+    g.setColour(snap_.romLoaded ? col::kLcdLitCenter : juce::Colour(0xFFF3C670));
+    g.setFont(FontStore::get(FontRole::Mono, 8.9f));
+    g.drawText(snap_.romLoaded ? "ROM OK" : "NO ROM",
+               romPill.withTrimmedLeft(15.0f).withTrimmedRight(4.0f), juce::Justification::centred, false);
+
+    // Right studio action pills
+    drawPill(getTopActionRect(ActLoadRom),   "LOAD ROM",  false, hoverTopAction_ == ActLoadRom);
+    drawPill(getTopActionRect(ActImportSyx), "IMPORT",    false, hoverTopAction_ == ActImportSyx);
+    drawPill(getTopActionRect(ActSaveSyx),   "SAVE .SYX", false, hoverTopAction_ == ActSaveSyx);
+    drawPill(getTopActionRect(ActDacMode),   snap_.authenticDac ? "12-BIT" : "LIN DAC",
+             snap_.authenticDac, hoverTopAction_ == ActDacMode, col::kCapTealTop);
+    drawPill(getTopActionRect(ActVector),    "VECTOR",    false, hoverTopAction_ == ActVector);
+    drawPill(getTopActionRect(ActAbA),       "A",         proc_.abActiveSlot() == 0, hoverTopAction_ == ActAbA);
+    drawPill(getTopActionRect(ActAbB),       "B",         proc_.abActiveSlot() == 1, hoverTopAction_ == ActAbB);
+    drawPill(getTopActionRect(ActUndo),      "UNDO",      false, hoverTopAction_ == ActUndo && proc_.canUndo());
+    drawPill(getTopActionRect(ActRedo),      "REDO",      false, hoverTopAction_ == ActRedo && proc_.canRedo());
+
+    // EDITOR collapsible deck toggle pill + vector chevron (ignores Right-click / Alt-click)
+    const auto edR = getEditorToggleRect();
+    drawPill(edR, "", editorExpanded_, hoverEditorToggle_, col::kSeqBlue);
+    g.setColour(editorExpanded_ ? juce::Colours::white : col::kInkMain);
+    g.setFont(FontStore::get(FontRole::SemiCondBold, 10.6f));
+    g.drawText("EDITOR", edR.withTrimmedLeft(6.0f).withTrimmedRight(16.0f), juce::Justification::centred, false);
+    drawChevron(edR.getRight() - 10.0f, edR.getCentreY(), editorExpanded_,
+                editorExpanded_ ? juce::Colours::white : col::kInkMuted);
+
+    drawPill(getTopActionRect(ActSettings), "SETTINGS", false, hoverTopAction_ == ActSettings);
+    drawPill(getTopActionRect(ActPanic),    "PANIC",    false, hoverTopAction_ == ActPanic, col::kCapStoreSkirt);
+
+    // Compact stereo peak meter + micro-oscilloscope (strictly frozen in deterministic render mode)
+    const juce::Rectangle<float> meterRect(1340.0f, 5.0f, 90.0f, 24.0f);
+    g.setColour(juce::Colour(0xFF0A0D11));
+    g.fillRoundedRectangle(meterRect, 3.0f);
+    g.setColour(juce::Colour(0xFF2B323D));
+    g.drawRoundedRectangle(meterRect.reduced(0.4f), 3.0f, 0.8f);
+
+    const float pL = deterministicRender_ ? 0.0f : std::clamp(snap_.peakL, 0.0f, 1.0f);
+    const float pR = deterministicRender_ ? 0.0f : std::clamp(snap_.peakR, 0.0f, 1.0f);
+    const float barW = 46.0f;
+    g.setColour(juce::Colour(0xFF1A222A));
+    g.fillRect(meterRect.getX() + 4.0f, meterRect.getY() + 5.0f, barW, 5.0f);
+    g.fillRect(meterRect.getX() + 4.0f, meterRect.getY() + 13.0f, barW, 5.0f);
+    g.setColour(pL > 0.90f ? col::kRubyMid : col::kLcdLitCenter);
+    g.fillRect(meterRect.getX() + 4.0f, meterRect.getY() + 5.0f, barW * pL, 5.0f);
+    g.setColour(pR > 0.90f ? col::kRubyMid : col::kLcdLitCenter);
+    g.fillRect(meterRect.getX() + 4.0f, meterRect.getY() + 13.0f, barW * pR, 5.0f);
+
+    const juce::Rectangle<float> scopeR(meterRect.getX() + 54.0f, meterRect.getY() + 3.0f, 32.0f, 18.0f);
+    g.setColour(col::kLcdLitCenter.withAlpha(0.20f));
+    g.drawHorizontalLine(static_cast<int>(scopeR.getCentreY()), scopeR.getX(), scopeR.getRight());
+    if (!deterministicRender_) {
+        juce::Path sp;
+        for (int i = 0; i < 32; ++i) {
+            const float sample = std::clamp(snap_.scope[static_cast<size_t>((snap_.scopePos + i * 4) & 255)], -1.0f, 1.0f);
+            const float sx = scopeR.getX() + static_cast<float>(i);
+            const float sy = scopeR.getCentreY() - sample * (scopeR.getHeight() * 0.45f);
+            if (i == 0) {
+                sp.startNewSubPath(sx, sy);
+                continue;
+            }
+            sp.lineTo(sx, sy);
+        }
+        g.setColour(col::kLcdLitCenter.withAlpha(0.90f));
+        g.strokePath(sp, juce::PathStrokeType(1.0f));
+    }
 }
 
-void ProphetVsPanel::paintDataFaderAndKnobs(juce::Graphics& g) const {
-    // === MACHINED DATA ENTRY LINEAR FADER ===
-    const auto r = dataSliderRect_;
-    const float cx = r.getCentreX();
+void ProphetVsPanel::drawLcdDisplay(juce::Graphics& g) const {
+    const auto r = lcdRect_;
+    const bool lit = snap_.lcdBacklightOn;
 
-    g.setFont(juce::Font(juce::FontOptions(tfArchivo_).withHeight(10.0f)));
-    g.setColour(kTextMuted);
-    g.drawText("DATA ENTRY", r.getX() - 4.0f, r.getY() - 15.0f, r.getWidth() + 8.0f, 13.0f, juce::Justification::centred);
+    // 2-tier seafoam-aqua optical bloom spilling onto the sharp punched steel aperture bevel
+    if (lit) {
+        const auto bloomOuter = r.expanded(13.0f, 11.0f);
+        juce::ColourGradient outerG(col::kLcdLitCenter.withAlpha(0.18f), r.getCentreX(), r.getCentreY(),
+                                    col::kLcdLitEdge.withAlpha(0.0f), bloomOuter.getRight(), bloomOuter.getBottom(), true);
+        outerG.addColour(0.55, col::kLcdLitEdge.withAlpha(0.08f));
+        g.setGradientFill(outerG);
+        g.fillRoundedRectangle(bloomOuter, 10.0f);
 
-    // Calibrated tick marks (0, 25, 50, 75, 99)
-    float trackTop = r.getY() + 14.0f;
-    float trackBot = r.getBottom() - 14.0f;
-    float trackH = trackBot - trackTop;
-    for (int i = 0; i <= 10; ++i) {
-        float ty = trackBot - trackH * (i / 10.0f);
-        bool major = (i % 5 == 0);
-        float len = major ? 9.0f : 5.0f;
-        g.setColour(major ? kCyan.withAlpha(0.65f) : juce::Colour(0xFF424B5C));
-        g.drawLine(cx - 10.0f - len, ty, cx - 10.0f, ty, major ? 1.3f : 0.9f);
-        g.drawLine(cx + 10.0f, ty, cx + 10.0f + len, ty, major ? 1.3f : 0.9f);
+        const auto bloomInner = r.expanded(4.5f, 4.0f);
+        juce::ColourGradient innerG(col::kLcdLitCenter.withAlpha(0.28f), r.getCentreX(), r.getCentreY(),
+                                    col::kLcdLitCenter.withAlpha(0.0f), bloomInner.getRight(), bloomInner.getBottom(), true);
+        g.setGradientFill(innerG);
+        g.fillRoundedRectangle(bloomInner, 4.0f);
     }
 
-    // Recessed dark fader dust slot
-    juce::Rectangle<float> slot(cx - 4.0f, trackTop - 3.0f, 8.0f, trackH + 6.0f);
-    g.setColour(juce::Colour(0xFF06080B));
-    g.fillRoundedRectangle(slot, 3.0f);
-    g.setColour(juce::Colour(0xFF2B3342));
-    g.drawRoundedRectangle(slot, 3.0f, 1.0f);
+    // Sharp punched aperture recess in folded steel (no plastic bezel or mounting screws)
+    g.setColour(juce::Colour(0xFF07080A));
+    g.fillRect(r.expanded(1.5f));
+    g.setColour(juce::Colours::white.withAlpha(0.14f));
+    g.drawLine(r.getX() - 1.5f, r.getBottom() + 1.5f, r.getRight() + 1.5f, r.getBottom() + 1.5f, 0.9f);
+    g.drawLine(r.getRight() + 1.5f, r.getY() - 1.5f, r.getRight() + 1.5f, r.getBottom() + 1.5f, 0.9f);
 
-    // Subtle illuminated cyan fill from bottom to fader cap
-    float capY = trackBot - snap_.dataSlider * trackH;
-    if (trackBot - capY > 2.0f) {
-        g.setColour(kCyan.withAlpha(0.55f));
-        g.fillRoundedRectangle(cx - 1.8f, capY, 3.6f, trackBot - capY, 1.5f);
+    // Luminous seafoam-aqua EL foil (or dark olive-grey reflective LCD when BKLT EN = 0)
+    if (lit) {
+        juce::ColourGradient foil(col::kLcdLitCenter, r.getX() + r.getWidth() * 0.35f, r.getCentreY(),
+                                  col::kLcdLitEdge, r.getRight(), r.getBottom(), true);
+        g.setGradientFill(foil);
+        g.fillRect(r);
+    }
+    if (!lit) {
+        g.setColour(col::kLcdDimBg);
+        g.fillRect(r);
     }
 
-    // 3D Sculpted Concave Brushed Aluminum Fader Cap
-    juce::Rectangle<float> cap(cx - 17.0f, capY - 12.0f, 34.0f, 24.0f);
-    g.setColour(juce::Colour(0x99000000));
-    g.fillRoundedRectangle(cap.translated(2.0f, 4.0f), 3.0f);
-
-    juce::ColourGradient capGrad(juce::Colour(0xFF7B8596), cap.getX(), cap.getY(),
-                                 juce::Colour(0xFF282E3A), cap.getX(), cap.getBottom(), false);
-    capGrad.addColour(0.45, juce::Colour(0xFF1A1E27)); // concave center dip!
-    capGrad.addColour(0.55, juce::Colour(0xFF475060));
-    g.setGradientFill(capGrad);
-    g.fillRoundedRectangle(cap, 3.0f);
-    g.setColour(juce::Colour(0x45FFFFFF));
-    g.drawRoundedRectangle(cap, 3.0f, 0.9f);
-
-    // Signature Sequential Crimson hairline center indicator
-    g.setColour(kCrimson);
-    g.fillRect(cap.getX() + 3.0f, capY - 1.1f, cap.getWidth() - 6.0f, 2.2f);
-
-    // === MASTER VOLUME & STEREO BALANCE KNURLED KNOBS ===
-    auto lblFont = juce::Font(juce::FontOptions(tfArchivo_).withHeight(10.0f));
-    drawKnurledKnob(g, masterVolRect_, snap_.masterVol, false, kCyan, lblFont, "VOLUME");
-    drawKnurledKnob(g, stereoBalRect_, (snap_.stereoBal + 1.0f) * 0.5f, true, kIceBlue, lblFont, "BALANCE");
-}
-
-void ProphetVsPanel::paintDisplayBridge(juce::Graphics& g) const {
-    // Unified recessed dark anodized bezel + smoked glass panoramic bridge
-    g.setColour(juce::Colour(0xFF0A0C11));
-    g.fillRoundedRectangle(bridgeRect_, 8.0f);
-    g.setColour(juce::Colour(0xFF343E52));
-    g.drawRoundedRectangle(bridgeRect_, 8.0f, 1.4f);
-    g.setColour(juce::Colour(0x16FFFFFF));
-    g.drawRoundedRectangle(bridgeRect_.reduced(1.5f), 7.0f, 0.8f);
-
-    // === 1. TRUE 5x7 DOT-MATRIX HD44780 BACKLIT VFD/LCD ===
-    juce::ColourGradient lcdBg(juce::Colour(0xFF08221D), lcdRect_.getCentreX(), lcdRect_.getCentreY(),
-                               juce::Colour(0xFF041310), lcdRect_.getX(), lcdRect_.getY(), true);
-    g.setGradientFill(lcdBg);
-    g.fillRoundedRectangle(lcdRect_, 5.0f);
-    g.setColour(juce::Colour(0xFF1F4E45));
-    g.drawRoundedRectangle(lcdRect_, 5.0f, 1.2f);
-
-    // Pixel matrix cell metrics (16 cols x 2 rows of 5x7 dot-matrix cells)
-    const float padX = 14.0f, padY = 10.0f;
-    const float cellW = (lcdRect_.getWidth() - padX * 2.0f) / 16.0f;
-    const float cellH = (lcdRect_.getHeight() - padY * 2.0f - 8.0f) * 0.5f;
-    const float dotPitchX = (cellW - 3.6f) / 5.0f;
-    const float dotPitchY = (cellH - 1.0f) / 7.0f;
-    const float dotSize = std::min(dotPitchX, dotPitchY) * 0.78f;
+    // 16x2 HD44780 5x7 dot-matrix characters + live CGRAM glyphs
+    const float padX = 5.5f;
+    const float padY = 4.5f;
+    const float cellW = (r.getWidth() - padX * 2.0f) / 16.0f;
+    const float cellH = (r.getHeight() - padY * 2.0f) * 0.5f;
+    const float dotW = std::max(0.85f, (cellW - 1.25f) / 5.0f);
+    const float dotH = std::max(1.0f, (cellH - 2.3f) / 7.0f);
+    const juce::Colour onCol = lit ? col::kLcdPixelLit : col::kLcdPixelDim;
+    const juce::Colour ghostCol = lit ? col::kLcdGhostLit.withAlpha(0.30f) : juce::Colour(0x18000000);
 
     for (int row = 0; row < 2; ++row) {
         const auto& line = (row == 0) ? snap_.lcdLine0 : snap_.lcdLine1;
-        float ry = lcdRect_.getY() + padY + row * (cellH + 8.0f);
-        for (int col = 0; col < 16; ++col) {
-            float cx = lcdRect_.getX() + padX + col * cellW;
-            const uint8_t* glyph = hd44780Glyph5x7(line[col], snap_.lcdCgram);
-            bool isCursor = snap_.lcdCursorOn && snap_.lcdCursorRow == row && snap_.lcdCursorCol == col;
-
-            for (int py = 0; py < 7; ++py) {
-                uint8_t bits = glyph[py];
-                for (int px = 0; px < 5; ++px) {
-                    bool lit = ((bits >> (4 - px)) & 1u) != 0;
-                    float dx = cx + px * dotPitchX;
-                    float dy = ry + py * dotPitchY;
-                    if (lit) {
-                        g.setColour(kVfdGlow.withAlpha(0.32f));
-                        g.fillEllipse(dx - 1.2f, dy - 1.2f, dotSize + 2.4f, dotSize + 2.4f);
-                        g.setColour(kVfdLit);
-                        g.fillRoundedRectangle(dx, dy, dotSize, dotSize, 0.7f);
-                    } else {
-                        g.setColour(kVfdGhost);
-                        g.fillRoundedRectangle(dx, dy, dotSize, dotSize, 0.5f);
-                    }
+        for (int colIdx = 0; colIdx < 16; ++colIdx) {
+            const uint8_t ch = line[static_cast<size_t>(colIdx)];
+            const uint8_t* glyph = hd44780Glyph5x7(ch, snap_.lcdCgram);
+            const float cx = r.getX() + padX + static_cast<float>(colIdx) * cellW;
+            const float cy = r.getY() + padY + static_cast<float>(row) * cellH;
+            for (int gy = 0; gy < 7; ++gy) {
+                const uint8_t bits = glyph[gy];
+                for (int gx = 0; gx < 5; ++gx) {
+                    const bool set = ((bits >> (4 - gx)) & 1u) != 0u;
+                    g.setColour(set ? onCol : ghostCol);
+                    g.fillRect(cx + static_cast<float>(gx) * dotW,
+                               cy + static_cast<float>(gy) * dotH,
+                               dotW * 0.86f, dotH * 0.84f);
                 }
             }
-            if (isCursor) {
-                g.setColour(kVfdLit.withAlpha(0.85f));
-                g.fillRect(cx, ry + 7.0f * dotPitchY + 1.0f, 5.0f * dotPitchX - 1.0f, 2.0f);
+            if (snap_.lcdCursorOn && snap_.lcdCursorRow == row && snap_.lcdCursorCol == colIdx) {
+                g.setColour(onCol);
+                g.fillRect(cx, cy + 7.0f * dotH, 5.0f * dotW, 1.2f);
             }
         }
     }
 
-    // === 2. SCULPTED RUBY 2-DIGIT 7-SEGMENT PROGRAM CAVITY ===
-    juce::ColourGradient segBg(juce::Colour(0xFF18080A), segRect_.getCentreX(), segRect_.getCentreY(),
-                               juce::Colour(0xFF0A0405), segRect_.getX(), segRect_.getY(), true);
-    g.setGradientFill(segBg);
-    g.fillRoundedRectangle(segRect_, 5.0f);
-    g.setColour(juce::Colour(0xFF471B20));
-    g.drawRoundedRectangle(segRect_, 5.0f, 1.2f);
-
-    drawBeveledSevenSeg(g, { segRect_.getX() + 14.0f, segRect_.getY() + 18.0f, 30.0f, 54.0f },
-                        snap_.segLeft, juce::Colour(0xFFFF2F3C), juce::Colour(0xFF280D10));
-    drawBeveledSevenSeg(g, { segRect_.getX() + 52.0f, segRect_.getY() + 18.0f, 30.0f, 54.0f },
-                        snap_.segRight, juce::Colour(0xFFFF2F3C), juce::Colour(0xFF280D10));
-
-    g.setFont(juce::Font(juce::FontOptions(tfArchivo_).withHeight(9.0f)));
-    g.setColour(juce::Colour(0xFFB56B70));
-    g.drawText("PROGRAM", segRect_.getX() + 8.0f, segRect_.getY() + 3.0f, 56.0f, 11.0f, juce::Justification::centredLeft);
-    drawLedJewel(g, segRect_.getRight() - 12.0f, segRect_.getY() + 9.0f, 2.6f, snap_.ledMidi, kCrimson);
-
-    // === 3. REAL-TIME GLOWING OSCILLOSCOPE ===
-    g.setColour(juce::Colour(0xFF060B10));
-    g.fillRoundedRectangle(scopeRect_, 5.0f);
-    g.setColour(juce::Colour(0xFF1D3240));
-    g.drawRoundedRectangle(scopeRect_, 5.0f, 1.1f);
-
-    // Graticule grid
-    g.setColour(kCyan.withAlpha(0.10f));
-    for (int i = 1; i < 4; ++i) {
-        g.drawHorizontalLine(static_cast<int>(scopeRect_.getY() + scopeRect_.getHeight() * (i * 0.25f)),
-                             scopeRect_.getX() + 2.0f, scopeRect_.getRight() - 2.0f);
-    }
-    for (int i = 1; i < 6; ++i) {
-        g.drawVerticalLine(static_cast<int>(scopeRect_.getX() + scopeRect_.getWidth() * (i / 6.0f)),
-                           scopeRect_.getY() + 2.0f, scopeRect_.getBottom() - 2.0f);
+    // Recessed 2.5mm steel top-left inner cast shadow + subtle diagonal smoked-glass reflection
+    juce::ColourGradient topSh(juce::Colours::black.withAlpha(0.42f), r.getX(), r.getY(),
+                               juce::Colours::transparentBlack, r.getX(), r.getY() + 4.0f, false);
+    g.setGradientFill(topSh);
+    g.fillRect(r.getX(), r.getY(), r.getWidth(), 4.0f);
+    juce::ColourGradient leftSh(juce::Colours::black.withAlpha(0.32f), r.getX(), r.getY(),
+                                juce::Colours::transparentBlack, r.getX() + 3.5f, r.getY(), false);
+    g.setGradientFill(leftSh);
+    g.fillRect(r.getX(), r.getY(), 3.5f, r.getHeight());
+    if (lit) {
+        g.setColour(col::kLcdLitCenter.withAlpha(0.35f));
+        g.drawRect(r.expanded(0.6f), 0.7f);
     }
 
+    juce::Path sheen;
+    sheen.startNewSubPath(r.getX(), r.getY());
+    sheen.lineTo(r.getX() + r.getWidth() * 0.58f, r.getY());
+    sheen.lineTo(r.getX() + r.getWidth() * 0.24f, r.getBottom());
+    sheen.lineTo(r.getX(), r.getBottom());
+    sheen.closeSubPath();
+    g.setColour(juce::Colours::white.withAlpha(lit ? 0.09f : 0.05f));
+    g.fillPath(sheen);
+}
+
+void ProphetVsPanel::drawSlanted7SegDigit(juce::Graphics& g, juce::Rectangle<float> r, uint8_t mask) const {
+    const float w = r.getWidth();
+    const float h = r.getHeight();
+    const float t = std::max(2.1f, w * 0.16f);
+    const float slant = 1.9f;
+    const float midY = r.getCentreY();
+
+    auto makeHoriz = [&](float y, float slantShift) {
+        const float x0 = r.getX() + slantShift + t * 0.65f;
+        const float x1 = r.getRight() + slantShift - t * 0.65f;
+        juce::Path p;
+        p.startNewSubPath(x0, y);
+        p.lineTo(x0 + t * 0.55f, y - t * 0.5f);
+        p.lineTo(x1 - t * 0.55f, y - t * 0.5f);
+        p.lineTo(x1, y);
+        p.lineTo(x1 - t * 0.55f, y + t * 0.5f);
+        p.lineTo(x0 + t * 0.55f, y + t * 0.5f);
+        p.closeSubPath();
+        return p;
+    };
+
+    auto makeVert = [&](float x, float y0, float y1, float sTop, float sBot) {
+        juce::Path p;
+        p.startNewSubPath(x + sTop, y0 + t * 0.55f);
+        p.lineTo(x + sTop + t * 0.5f, y0 + t);
+        p.lineTo(x + sBot + t * 0.5f, y1 - t);
+        p.lineTo(x + sBot, y1 - t * 0.55f);
+        p.lineTo(x + sBot - t * 0.5f, y1 - t);
+        p.lineTo(x + sTop - t * 0.5f, y0 + t);
+        p.closeSubPath();
+        return p;
+    };
+
+    const std::array<juce::Path, 7> segs = {{
+        makeHoriz(r.getY() + t * 0.6f, slant),                                       // a
+        makeVert(r.getRight() - t * 0.55f, r.getY(), midY, slant, 0.0f),             // b
+        makeVert(r.getRight() - t * 0.55f, midY, r.getBottom(), 0.0f, -slant),       // c
+        makeHoriz(r.getBottom() - t * 0.6f, -slant),                                 // d
+        makeVert(r.getX() + t * 0.55f, midY, r.getBottom(), 0.0f, -slant),           // e
+        makeVert(r.getX() + t * 0.55f, r.getY(), midY, slant, 0.0f),                 // f
+        makeHoriz(midY, 0.0f)                                                        // g
+    }};
+
+    // Unlit maroon segments + unlit decimal point
+    g.setColour(col::kSegUnlit);
+    for (int i = 0; i < 7; ++i) {
+        if ((mask & (1u << i)) == 0u)
+            g.fillPath(segs[static_cast<size_t>(i)]);
+    }
+    g.fillEllipse(r.getRight() + 0.5f, r.getBottom() - 3.2f, 2.5f, 2.5f);
+
+    // 3-tier ruby-crimson optical bloom on lit segments
+    for (int i = 0; i < 7; ++i) {
+        if ((mask & (1u << i)) == 0u)
+            continue;
+        const auto& seg = segs[static_cast<size_t>(i)];
+        g.setColour(col::kRubyMid.withAlpha(0.24f));
+        g.strokePath(seg, juce::PathStrokeType(5.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour(col::kRubyMid.withAlpha(0.56f));
+        g.strokePath(seg, juce::PathStrokeType(2.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour(col::kRubyHot);
+        g.fillPath(seg);
+        g.setColour(col::kRubyCore.withAlpha(0.70f));
+        g.strokePath(seg, juce::PathStrokeType(0.55f));
+    }
+    (void)h;
+}
+
+void ProphetVsPanel::draw7SegProgramDisplay(juce::Graphics& g) const {
+    const auto r = seg7Rect_;
+    // Tier 3 wide ruby cavity wall spill
     {
-        juce::Path sp;
-        for (int i = 0; i < 160; ++i) {
-            int idx = (snap_.scopePos - 160 + i) & 255;
-            float x = scopeRect_.getX() + 5.0f + (scopeRect_.getWidth() - 10.0f) * (i / 159.0f);
-            float y = scopeRect_.getCentreY() - std::clamp(snap_.scope[idx] * 1.45f, -0.95f, 0.95f) * (scopeRect_.getHeight() * 0.42f);
-            if (i == 0) sp.startNewSubPath(x, y);
-            else        sp.lineTo(x, y);
-        }
-        g.setColour(kCyan.withAlpha(0.28f));
-        g.strokePath(sp, juce::PathStrokeType(4.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        g.setColour(kVfdLit);
-        g.strokePath(sp, juce::PathStrokeType(1.7f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    }
-    g.setFont(juce::Font(juce::FontOptions(tfArchivo_).withHeight(9.0f)));
-    g.setColour(kTextMuted.withAlpha(0.8f));
-    g.drawText("AUDIO OUT", scopeRect_.getX() + 6.0f, scopeRect_.getY() + 3.0f, 70.0f, 11.0f, juce::Justification::centredLeft);
-
-    // === 4. LIVE 8-VOICE CEM3379 ACTIVITY & PAN MATRIX ===
-    g.setColour(juce::Colour(0xFF060B10));
-    g.fillRoundedRectangle(voiceBarRect_, 5.0f);
-    g.setColour(juce::Colour(0xFF1D3240));
-    g.drawRoundedRectangle(voiceBarRect_, 5.0f, 1.1f);
-    g.setFont(juce::Font(juce::FontOptions(tfArchivo_).withHeight(9.0f)));
-    g.setColour(kTextMuted.withAlpha(0.8f));
-    g.drawText("8x CEM3379 VOICES", voiceBarRect_.getX() + 6.0f, voiceBarRect_.getY() + 3.0f, 130.0f, 11.0f, juce::Justification::centredLeft);
-
-    for (int v = 0; v < 8; ++v) {
-        float vx = voiceBarRect_.getX() + 8.0f + v * 16.5f;
-        float barTop = voiceBarRect_.getY() + 20.0f;
-        float barH = voiceBarRect_.getHeight() - 34.0f;
-        bool active = (snap_.activeVoiceMask & (1u << v)) != 0;
-
-        // Stereo pan micro-dot above each voice meter
-        float panX = vx + 1.5f + snap_.voicePan[v] * 8.0f;
-        g.setColour(active ? kAmber : juce::Colour(0xFF283444));
-        g.fillEllipse(panX - 1.5f, voiceBarRect_.getY() + 15.0f, 3.0f, 3.0f);
-
-        // Background track
-        g.setColour(juce::Colour(0xFF131B26));
-        g.fillRoundedRectangle(vx, barTop, 11.0f, barH, 2.0f);
-
-        // Live level fill (tinted Cyan -> Warm Amber based on voice's live CEM3379 Cutoff CV!)
-        float lvl = std::clamp(snap_.voiceLevel[v] * 2.5f, 0.0f, 1.0f);
-        float fh = lvl * barH;
-        if (fh > 1.5f) {
-            juce::Colour vc = kCyan.interpolatedWith(kVfdLit, std::clamp(snap_.voiceCutoff[v], 0.0f, 1.0f));
-            g.setColour(vc.withAlpha(0.28f));
-            g.fillRoundedRectangle(vx - 1.0f, barTop + barH - fh - 1.0f, 13.0f, fh + 2.0f, 2.5f);
-            g.setColour(vc);
-            g.fillRoundedRectangle(vx, barTop + barH - fh, 11.0f, fh, 2.0f);
-        }
-
-        g.setFont(juce::Font(juce::FontOptions(tfMono_).withHeight(8.5f)));
-        g.setColour(active ? kTextBright : juce::Colour(0xFF4B5566));
-        g.drawText(juce::String(v + 1), juce::Rectangle<float>(vx - 1.0f, voiceBarRect_.getBottom() - 12.0f, 13.0f, 10.0f),
-                   juce::Justification::centred);
+        const auto spill = r.expanded(11.0f, 9.0f);
+        juce::ColourGradient sg(col::kRubyMid.withAlpha(0.16f), r.getCentreX(), r.getCentreY(),
+                                col::kRubyDeep.withAlpha(0.0f), spill.getRight(), spill.getBottom(), true);
+        g.setGradientFill(sg);
+        g.fillRoundedRectangle(spill, 6.0f);
     }
 
-    // Subtle smoked-glass diagonal reflection overlay across entire display bridge
-    juce::Path gloss;
-    gloss.startNewSubPath(bridgeRect_.getX() + 8.0f, bridgeRect_.getY() + 2.0f);
-    gloss.lineTo(bridgeRect_.getX() + 480.0f, bridgeRect_.getY() + 2.0f);
-    gloss.lineTo(bridgeRect_.getX() + 360.0f, bridgeRect_.getY() + 42.0f);
-    gloss.lineTo(bridgeRect_.getX() + 8.0f, bridgeRect_.getY() + 42.0f);
-    gloss.closeSubPath();
-    juce::ColourGradient gl(juce::Colour(0x10FFFFFF), bridgeRect_.getX(), bridgeRect_.getY(),
-                            juce::Colour(0x00FFFFFF), bridgeRect_.getX(), bridgeRect_.getY() + 42.0f, false);
-    g.setGradientFill(gl);
-    g.fillPath(gloss);
+    // Recessed dark smoky-red acrylic window
+    g.setColour(juce::Colour(0xFF070507));
+    g.fillRoundedRectangle(r.expanded(1.4f), 2.5f);
+    g.setColour(col::kSegWindowBg);
+    g.fillRoundedRectangle(r, 2.0f);
+
+    const int tens = std::clamp(snap_.segLeft, 0, 9);
+    const int ones = std::clamp(snap_.segRight, 0, 9);
+    const float digW = (r.getWidth() - 14.0f) * 0.5f;
+    const float digH = r.getHeight() - 8.0f;
+    drawSlanted7SegDigit(g, { r.getX() + 5.0f, r.getY() + 4.0f, digW, digH }, kSeg7Mask[tens]);
+    drawSlanted7SegDigit(g, { r.getX() + 9.0f + digW, r.getY() + 4.0f, digW, digH }, kSeg7Mask[ones]);
+
+    // Subtle smoked-acrylic bezel reflection
+    g.setColour(juce::Colours::white.withAlpha(0.09f));
+    g.drawLine(r.getX() + 1.0f, r.getBottom() + 1.0f, r.getRight() - 1.0f, r.getBottom() + 1.0f, 0.8f);
 }
 
-void ProphetVsPanel::paintModulesAndButtons(juce::Graphics& g) const {
-    // Draw architectural module housings with silkscreen headers
-    for (const auto& m : modules_) {
-        juce::ColourGradient mg(juce::Colour(0xFF1A1F28), m.rect.getX(), m.rect.getY(),
-                                juce::Colour(0xFF13171F), m.rect.getX(), m.rect.getBottom(), false);
-        g.setGradientFill(mg);
-        g.fillRoundedRectangle(m.rect, 6.0f);
-        g.setColour(kModuleBorder);
-        g.drawRoundedRectangle(m.rect, 6.0f, 1.0f);
-
-        // Colored accent bar + crisp condensed section title
-        g.setColour(m.accent);
-        g.fillRoundedRectangle(m.rect.getX() + 9.0f, m.rect.getY() + 8.0f, 3.0f, 11.0f, 1.2f);
-        g.setFont(juce::Font(juce::FontOptions(tfArchivo_).withHeight(11.0f)));
-        g.setColour(m.accent.interpolatedWith(kTextBright, 0.55f));
-        g.drawText(m.title, m.rect.getX() + 16.0f, m.rect.getY() + 6.0f, m.rect.getWidth() - 24.0f, 15.0f,
-                   juce::Justification::centredLeft);
-
-        // Hairline divider beneath section title
-        g.setColour(m.accent.withAlpha(0.22f));
-        g.fillRect(m.rect.getX() + 9.0f, m.rect.getY() + 23.0f, m.rect.getWidth() - 18.0f, 0.8f);
+bool ProphetVsPanel::ledStateForSwitch(pvs::ButtonId id) const noexcept {
+    switch (id) {
+        case pvs::ButtonId::ChorusLeft:   return snap_.ledChorusL;
+        case pvs::ButtonId::ChorusRight:  return snap_.ledChorusR;
+        case pvs::ButtonId::EditWaveform: return snap_.ledWaveform;
+        case pvs::ButtonId::CompareMix:   return snap_.ledCompare;
+        case pvs::ButtonId::Store:        return snap_.ledWrite;
+        case pvs::ButtonId::Split:        return snap_.ledSplit;
+        case pvs::ButtonId::Double:       return snap_.ledDouble;
+        case pvs::ButtonId::CartInt:      return snap_.ledCart;
+        case pvs::ButtonId::ArpOn:        return snap_.ledArpOn;
+        case pvs::ButtonId::ArpHold:      return snap_.ledArpHold;
+        default:                          return false;
     }
-
-    // Live hardware LEDs driven 100% by 68000 latch $E500
-    const bool leds[10] = {
-        snap_.ledSplit, snap_.ledDouble, snap_.ledWrite, snap_.ledChorusL, snap_.ledChorusR,
-        snap_.ledCart, snap_.ledArpHold, snap_.ledArpOn, snap_.ledCompare, snap_.ledWaveform
-    };
-
-    // Draw all 46 3D sculpted hardware pushbuttons
-    for (size_t i = 0; i < buttons_.size(); ++i) {
-        const auto& b = buttons_[i];
-        const bool pressed = (static_cast<int>(i) == pressedBtnIdx_);
-        const bool hovered = (static_cast<int>(i) == hoveredBtnIdx_);
-        const bool ledOn   = (b.ledIdx >= 0 && b.ledIdx < 10) ? leds[b.ledIdx] : false;
-
-        juce::Rectangle<float> r = pressed ? b.rect.translated(0.0f, 1.2f) : b.rect;
-
-        // Recessed button well shadow
-        g.setColour(juce::Colour(0xAA06070A));
-        g.fillRoundedRectangle(b.rect.expanded(0.8f).translated(0.0f, 1.5f), 4.5f);
-
-        juce::Colour topC(0xFF2E3442), botC(0xFF1E232E), borderC(0xFF424B5E), txtC(kTextBright);
-        if (b.style == 1) { // Filter amber-tinted graphite cap
-            topC = juce::Colour(0xFF34322E); botC = juce::Colour(0xFF211F1C); borderC = kAmber.withAlpha(0.55f);
-        } else if (b.style == 2) { // Sculpted numeric keypad keycap
-            topC = juce::Colour(0xFF343B4B); botC = juce::Colour(0xFF222834); borderC = juce::Colour(0xFF505B72);
-        } else if (b.style == 3) { // STORE / WRITE deep Sequential Crimson keycap
-            topC = juce::Colour(0xFF6A2128); botC = juce::Colour(0xFF401216); borderC = kCrimson.withAlpha(0.85f);
-        } else if (b.style == 4) { // ENTER electric cyan-slate keycap
-            topC = juce::Colour(0xFF1A4B5A); botC = juce::Colour(0xFF10303B); borderC = kCyan.withAlpha(0.85f);
-        }
-        if (ledOn) {
-            juce::Colour activeEdge = (b.ledIdx == 3 || b.ledIdx == 4) ? kVfdLit
-                                    : (b.ledIdx == 6 || b.ledIdx == 7) ? kAmber
-                                    : kCrimson;
-            borderC = activeEdge.withAlpha(0.82f);
-            topC = topC.brighter(0.10f);
-        }
-        if (hovered) { topC = topC.brighter(0.14f); borderC = borderC.brighter(0.25f); }
-        if (pressed) { topC = botC.darker(0.15f); }
-
-        juce::ColourGradient capG(topC, r.getX(), r.getY(), botC, r.getX(), r.getBottom(), false);
-        g.setGradientFill(capG);
-        g.fillRoundedRectangle(r, 4.0f);
-
-        // Specular top edge highlight for tactile 3D molded-plastic realism
-        g.setColour(juce::Colour(pressed ? 0x10FFFFFF : 0x26FFFFFF));
-        g.fillRect(r.getX() + 3.0f, r.getY() + 1.0f, r.getWidth() - 6.0f, 1.2f);
-        g.setColour(borderC);
-        g.drawRoundedRectangle(r, 4.0f, 0.95f);
-
-        // Hardware LED jewel dome (top-center or top-right of cap)
-        float textYOff = 0.0f;
-        if (b.ledIdx >= 0 && b.ledIdx < 10) {
-            juce::Colour ledCol = (b.ledIdx == 3 || b.ledIdx == 4) ? kVfdLit
-                                : (b.ledIdx == 6 || b.ledIdx == 7) ? kAmber
-                                : kCrimson;
-            drawLedJewel(g, r.getCentreX(), r.getY() + 7.5f, 2.7f, ledOn, ledCol);
-            textYOff = 5.5f;
-        }
-
-        // Crisp label
-        if (b.style == 2) {
-            g.setFont(juce::Font(juce::FontOptions(tfJostSemi_).withHeight(15.5f)));
-        } else {
-            g.setFont(juce::Font(juce::FontOptions(tfArchivoSemi_).withHeight(10.5f)));
-        }
-        g.setColour(txtC);
-        g.drawText(b.label, r.withTrimmedTop(textYOff), juce::Justification::centred);
-    }
-
-    // Quick Hardware Combo Macro Pills inside Programmer Bay
-    auto drawMacro = [&](juce::Rectangle<float> r, const char* lbl, bool active, juce::Colour acc) {
-        g.setColour(active ? acc.withAlpha(0.24f) : juce::Colour(0xFF191F29));
-        g.fillRoundedRectangle(r, 3.5f);
-        g.setColour(active ? acc : juce::Colour(0xFF364052));
-        g.drawRoundedRectangle(r, 3.5f, 0.95f);
-        g.setFont(juce::Font(juce::FontOptions(tfArchivo_).withHeight(9.5f)));
-        g.setColour(active ? kTextBright : kTextMuted);
-        g.drawText(lbl, r, juce::Justification::centred);
-    };
-    drawMacro(btnMacroRand_,     "RAND PATCH", false, kAmber);
-    drawMacro(btnMacroBasicMix_, "RESET MIX",  false, kCyan);
-    drawMacro(btnMacroSustain_,  sustainLatched_ ? "SUSTAIN: ON" : "SUSTAIN", sustainLatched_, kVfdLit);
-
-    // Hardware Signal Architecture Badge inside lower Programmer Bay
-    juce::Rectangle<float> archBox(1048.0f, 444.0f, 262.0f, 28.0f);
-    g.setColour(juce::Colour(0xFF0E1219));
-    g.fillRoundedRectangle(archBox, 4.0f);
-    g.setColour(juce::Colour(0xFF252E3D));
-    g.drawRoundedRectangle(archBox, 4.0f, 0.9f);
-    g.setFont(juce::Font(juce::FontOptions(tfMono_).withHeight(8.6f)));
-    g.setColour(kCyan.withAlpha(0.85f));
-    g.drawText("4x I-625 > CEM5510 > 8x CEM3379 > BBD", archBox, juce::Justification::centred);
-
-    // Subtle silkscreen legend at bottom of Programmer Bay
-    g.setFont(juce::Font(juce::FontOptions(tfArchivo_).withHeight(9.0f)));
-    g.setColour(kTextMuted.withAlpha(0.70f));
-    g.drawText("ENTER+1 BASIC  |  ENTER+3 RANDOM  |  DBL-CLICK JOY",
-               1046.0f, 478.0f, 266.0f, 14.0f, juce::Justification::centred);
 }
 
-void ProphetVsPanel::paintWheelsAndKeyboard(juce::Graphics& g) const {
-    // === RECESSED PITCH & MOD WHEEL BAY ===
-    g.setColour(juce::Colour(0xFF11141B));
-    g.fillRoundedRectangle(wheelBayRect_, 6.0f);
-    g.setColour(kModuleBorder);
-    g.drawRoundedRectangle(wheelBayRect_, 6.0f, 1.0f);
+void ProphetVsPanel::drawOmronSwitches(juce::Graphics& g) const {
+    for (size_t i = 0; i < switches_.size(); ++i) {
+        const auto& sw = switches_[i];
+        const bool pressed = (static_cast<int>(i) == heldSwitchIdx_);
+        const bool hovered = (static_cast<int>(i) == hoverSwitch_);
+        const float pressShift = pressed ? 1.2f : 0.0f;
+        const auto r = sw.rect.translated(pressShift * 0.6f, pressShift);
 
-    auto drawWheel = [&](juce::Rectangle<float> wr, float norm01, bool isPitch, const char* lbl) {
-        // Deep recessed wheel slot
-        g.setColour(juce::Colour(0xFF040507));
-        g.fillRoundedRectangle(wr.expanded(2.0f), 5.0f);
-
-        // 3D cylindrical shaded wheel barrel
-        juce::ColourGradient cyl(juce::Colour(0xFF0F1117), wr.getX(), wr.getY(),
-                                 juce::Colour(0xFF0B0D12), wr.getX(), wr.getBottom(), false);
-        cyl.addColour(0.28, juce::Colour(0xFF2D3340));
-        cyl.addColour(0.50, juce::Colour(0xFF3E4658));
-        cyl.addColour(0.75, juce::Colour(0xFF1C2029));
-        g.setGradientFill(cyl);
-        g.fillRoundedRectangle(wr, 4.0f);
-
-        // Horizontal knurled rubber grip ribs
-        for (float ry = wr.getY() + 6.0f; ry < wr.getBottom() - 4.0f; ry += 5.0f) {
-            g.setColour(juce::Colour(0x38000000));
-            g.fillRect(wr.getX() + 3.0f, ry, wr.getWidth() - 6.0f, 1.5f);
-            g.setColour(juce::Colour(0x14FFFFFF));
-            g.fillRect(wr.getX() + 3.0f, ry + 1.5f, wr.getWidth() - 6.0f, 0.8f);
+        // Recessed mounting cutout + down-right 11 o'clock cast shadow
+        g.setColour(juce::Colour(0xD8060709));
+        g.fillRoundedRectangle(sw.rect.expanded(0.9f), 2.2f);
+        if (!pressed) {
+            g.setColour(juce::Colours::black.withAlpha(0.54f));
+            g.fillRoundedRectangle(sw.rect.translated(1.8f, 2.4f), 2.2f);
         }
 
-        // Tactile concave thumb notch moving along wheel arc
-        float ny = wr.getBottom() - 16.0f - std::clamp(norm01, 0.0f, 1.0f) * (wr.getHeight() - 32.0f);
-        juce::Rectangle<float> notch(wr.getX() + 3.0f, ny - 5.5f, wr.getWidth() - 6.0f, 11.0f);
-        juce::ColourGradient ng(juce::Colour(0xFF101318), notch.getX(), notch.getY(),
-                                juce::Colour(0xFF566075), notch.getX(), notch.getBottom(), false);
-        g.setGradientFill(ng);
-        g.fillRoundedRectangle(notch, 2.0f);
-        g.setColour(isPitch ? kCrimson : kCyan);
-        g.fillRect(notch.getX() + 4.0f, ny - 1.0f, notch.getWidth() - 8.0f, 2.0f);
+        juce::Colour topCol = col::kCapBlackTop;
+        juce::Colour litCol = juce::Colour(0xFF3E434B);
+        juce::Colour skirtCol = col::kCapBlackSkirt;
+        if (sw.cap == CapStyle::Teal) {
+            topCol = col::kCapTealTop;
+            litCol = col::kCapTealLit;
+            skirtCol = col::kCapTealSkirt;
+        }
+        if (sw.cap == CapStyle::Vermilion) {
+            topCol = col::kCapStoreTop;
+            litCol = col::kCapStoreLit;
+            skirtCol = col::kCapStoreSkirt;
+        }
+        if (hovered)
+            topCol = topCol.brighter(0.14f);
 
-        g.setColour(juce::Colour(0xFF394254));
-        g.drawRoundedRectangle(wr, 4.0f, 1.0f);
+        // 4-sided chamfered Omron B3J cap body
+        juce::ColourGradient bodyGrad(litCol, r.getX(), r.getY(), skirtCol, r.getRight(), r.getBottom(), false);
+        g.setGradientFill(bodyGrad);
+        g.fillRoundedRectangle(r, 2.0f);
 
-        g.setFont(juce::Font(juce::FontOptions(tfArchivo_).withHeight(10.0f)));
-        g.setColour(kTextMuted);
-        g.drawText(lbl, wr.getX() - 4.0f, wr.getBottom() + 6.0f, wr.getWidth() + 8.0f, 13.0f, juce::Justification::centred);
-    };
+        // Inner sculpted two-tier keycap plateau (~28% upper LED tier + lower finger concave)
+        const auto inner = r.reduced(1.8f, 1.8f);
+        const float stepY = inner.getY() + inner.getHeight() * 0.30f;
 
-    drawWheel(pitchWheelRect_, (snap_.pitchWheel + 1.0f) * 0.5f, true,  "PITCH");
-    drawWheel(modWheelRect_,   snap_.modWheel,                   false, "MOD");
+        g.setColour(topCol.darker(0.12f));
+        g.fillRoundedRectangle(inner.getX(), inner.getY(), inner.getWidth(), stepY - inner.getY(), 1.2f);
 
-    g.setFont(juce::Font(juce::FontOptions(tfMono_).withHeight(8.5f)));
-    g.setColour(kTextMuted.withAlpha(0.75f));
-    g.drawText(juce::String::formatted("KEY Z/X: C%d", qwertyOctave_),
-               wheelBayRect_.getX(), wheelBayRect_.getY() + 5.0f, wheelBayRect_.getWidth(), 12.0f,
-               juce::Justification::centred);
+        juce::ColourGradient lowerFace(topCol.brighter(0.08f), inner.getX(), stepY,
+                                       topCol.darker(0.24f), inner.getRight(), inner.getBottom(), false);
+        lowerFace.addColour(0.50, topCol.darker(0.10f));
+        g.setGradientFill(lowerFace);
+        g.fillRoundedRectangle(inner.getX(), stepY + 0.6f, inner.getWidth(), inner.getBottom() - stepY - 0.6f, 1.2f);
 
-    // === MUSEUM-GRADE 61-KEY C2..C7 SYNTH ACTION KEYBED ===
-    // Recessed keybed surround
-    g.setColour(juce::Colour(0xFF07080B));
-    g.fillRoundedRectangle(keyboardRect_.expanded(2.0f), 4.0f);
+        // Subtle concave finger-dish highlight along bottom lip of Omron B3J keycap
+        g.setColour(juce::Colours::white.withAlpha(0.11f));
+        g.drawLine(inner.getX() + 1.5f, inner.getBottom() - 1.2f, inner.getRight() - 1.5f, inner.getBottom() - 1.2f, 0.7f);
 
-    // Classic Sequential Circuits Crimson Velvet Dust-Felt Strip along top of keys
-    juce::ColourGradient felt(juce::Colour(0xFF7D141C), keyboardRect_.getX(), keyboardRect_.getY(),
-                              juce::Colour(0xFF3E080D), keyboardRect_.getX(), keyboardRect_.getY() + 7.0f, false);
-    g.setGradientFill(felt);
-    g.fillRect(keyboardRect_.getX(), keyboardRect_.getY(), keyboardRect_.getWidth(), 7.0f);
+        // Horizontal molded step ridge line between upper 28% tier and lower body
+        g.setColour(juce::Colours::black.withAlpha(0.42f));
+        g.drawLine(inner.getX() + 0.5f, stepY, inner.getRight() - 0.5f, stepY, 0.8f);
+        g.setColour(juce::Colours::white.withAlpha(0.18f));
+        g.drawLine(inner.getX() + 0.5f, stepY + 0.9f, inner.getRight() - 0.5f, stepY + 0.9f, 0.7f);
 
-    const float keyTop = keyboardRect_.getY() + 6.0f;
-    const float keyH   = keyboardRect_.getHeight() - 6.0f;
-    const float lipH   = 13.0f;
-    const int startNote = 36, endNote = 96; // C2..C7 (36 white keys)
-    const float wkW = keyboardRect_.getWidth() / 36.0f;
+        // Top-left bevel catchlight
+        g.setColour(juce::Colours::white.withAlpha(hovered ? 0.34f : 0.20f));
+        g.drawLine(r.getX() + 1.5f, r.getY() + 0.8f, r.getRight() - 1.5f, r.getY() + 0.8f, 0.85f);
+        g.drawLine(r.getX() + 0.8f, r.getY() + 1.5f, r.getX() + 0.8f, r.getBottom() - 1.5f, 0.75f);
 
-    // 1. White Keys (warm ivory top gradient + 3D front lip + shadow under felt)
-    float kx = keyboardRect_.getX();
-    for (int n = startNote; n <= endNote; ++n) {
-        if (isBlackKey(n)) continue;
-        bool held = snap_.heldNotes[n];
-        juce::Rectangle<float> kr(kx + 0.5f, keyTop, wkW - 1.0f, keyH);
+        // All 10 LED caps house a uniform round 3mm ruby-red LED dome centered in upper 28% tier
+        if (sw.hasLed) {
+            const juce::Point<float> ledPos(r.getCentreX(), (inner.getY() + stepY) * 0.5f);
+            drawRubyLedDome(g, ledPos, 2.75f, ledStateForSwitch(sw.id));
+        }
+    }
+}
+
+void ProphetVsPanel::drawVectorJoystick(juce::Graphics& g) const {
+    const auto c = joystickRect_.getCentre();
+    const float maxTravel = 15.0f;
+    const float jx = std::clamp(snap_.joyX, -1.0f, 1.0f);
+    const float jy = std::clamp(snap_.joyY, -1.0f, 1.0f);
+
+    // Subtle optional Mix Envelope trajectory & active voice dots when hovering or dragging joystick
+    if (hoverJoystick_ || dragJoystick_) {
+        const float trajR = 26.0f;
+        juce::Path tp;
+        for (int pt = 0; pt < 5; ++pt) {
+            const float tx = c.x + snap_.mixEnvX[static_cast<size_t>(pt)] * trajR;
+            const float ty = c.y - snap_.mixEnvY[static_cast<size_t>(pt)] * trajR;
+            if (pt == 0) {
+                tp.startNewSubPath(tx, ty);
+                continue;
+            }
+            tp.lineTo(tx, ty);
+        }
+        g.setColour(col::kLcdLitCenter.withAlpha(0.45f));
+        g.strokePath(tp, juce::PathStrokeType(1.1f));
+    }
+
+    // Polished chrome spherical gimbal ball seated inside dark circular steel well
+    const float ballR = 15.6f;
+    {
+        juce::ColourGradient ballG(juce::Colour(0xFFF0F4F9), c.x - ballR * 0.48f, c.y - ballR * 0.56f,
+                                   juce::Colour(0xFF171A20), c.x + ballR * 0.80f, c.y + ballR * 0.80f, true);
+        ballG.addColour(0.32, col::kChromeLight);
+        ballG.addColour(0.62, juce::Colour(0xFF6B7380));
+        g.setGradientFill(ballG);
+        g.fillEllipse(c.x - ballR, c.y - ballR, ballR * 2.0f, ballR * 2.0f);
+        g.setColour(juce::Colours::white.withAlpha(0.60f));
+        g.fillEllipse(c.x - ballR * 0.52f, c.y - ballR * 0.58f, ballR * 0.44f, ballR * 0.28f);
+    }
+
+    // Offset tip of slender chrome rod & upward-tapering brushed-aluminum frustum cone
+    const juce::Point<float> baseCenter(c.x + jx * (maxTravel * 0.52f), c.y - jy * (maxTravel * 0.52f));
+    const juce::Point<float> tipCenter(c.x + jx * (maxTravel * 1.15f), c.y - jy * (maxTravel * 1.15f));
+
+    // Soft cast shadow down-right onto gimbal well & steel panel
+    g.setColour(juce::Colours::black.withAlpha(0.48f));
+    g.fillEllipse(tipCenter.x - 10.5f + 5.0f, tipCenter.y - 10.5f + 7.2f, 21.0f, 21.0f);
+
+    // Slender specular chrome rod connecting spherical gimbal ball to aluminum frustum base
+    g.setColour(juce::Colour(0xFF2B3038));
+    g.drawLine(c.x, c.y, baseCenter.x, baseCenter.y, 4.4f);
+    g.setColour(col::kChromeLight);
+    g.drawLine(c.x - 0.8f, c.y - 0.8f, baseCenter.x - 0.8f, baseCenter.y - 0.8f, 1.6f);
+
+    // Upward-tapering brushed-aluminum frustum cone (wider cylindrical base collar tapering narrower upward)
+    const float baseR = 11.4f;
+    const float topR  = 6.9f;
+    {
+        juce::ColourGradient collarG(col::kChromeLight, baseCenter.x - baseR * 0.7f, baseCenter.y - baseR * 0.7f,
+                                     juce::Colour(0xFF3E444E), baseCenter.x + baseR * 0.85f, baseCenter.y + baseR * 0.85f, false);
+        collarG.addColour(0.36, juce::Colour(0xFFBCC4CF));
+        collarG.addColour(0.74, juce::Colour(0xFF636B78));
+        g.setGradientFill(collarG);
+        g.fillEllipse(baseCenter.x - baseR, baseCenter.y - baseR, baseR * 2.0f, baseR * 2.0f);
+        g.setColour(juce::Colours::black.withAlpha(0.62f));
+        g.drawEllipse(baseCenter.x - baseR, baseCenter.y - baseR, baseR * 2.0f, baseR * 2.0f, 0.9f);
+    }
+
+    // Tangential conical wall bridging wider base collar to smaller top circular disc
+    {
+        const float dx = tipCenter.x - baseCenter.x;
+        const float dy = tipCenter.y - baseCenter.y;
+        const float dist = std::hypot(dx, dy);
+        if (dist > 0.4f) {
+            const float nx = -dy / dist;
+            const float ny =  dx / dist;
+            juce::Path coneBody;
+            coneBody.startNewSubPath(baseCenter.x + nx * baseR, baseCenter.y + ny * baseR);
+            coneBody.lineTo(tipCenter.x + nx * topR, tipCenter.y + ny * topR);
+            coneBody.lineTo(tipCenter.x - nx * topR, tipCenter.y - ny * topR);
+            coneBody.lineTo(baseCenter.x - nx * baseR, baseCenter.y - ny * baseR);
+            coneBody.closeSubPath();
+            juce::ColourGradient flankG(juce::Colour(0xFFE2E8F0), baseCenter.x - baseR, baseCenter.y - baseR,
+                                        juce::Colour(0xFF454C58), baseCenter.x + baseR, baseCenter.y + baseR, false);
+            flankG.addColour(0.45, juce::Colour(0xFFA2ABB8));
+            g.setGradientFill(flankG);
+            g.fillPath(coneBody);
+        }
+    }
+
+    // Narrower flat chamfered brushed-aluminum top circular disc with lathe highlight
+    {
+        juce::ColourGradient topG(juce::Colour(0xFFF3F6FA), tipCenter.x - topR * 0.7f, tipCenter.y - topR * 0.7f,
+                                  juce::Colour(0xFF838C9A), tipCenter.x + topR * 0.8f, tipCenter.y + topR * 0.8f, false);
+        topG.addColour(0.45, juce::Colour(0xFFC8D0DA));
+        g.setGradientFill(topG);
+        g.fillEllipse(tipCenter.x - topR, tipCenter.y - topR, topR * 2.0f, topR * 2.0f);
+        g.setColour(juce::Colours::white.withAlpha(0.72f));
+        g.drawEllipse(tipCenter.x - topR, tipCenter.y - topR, topR * 2.0f, topR * 2.0f, 0.95f);
+        g.setColour(juce::Colours::black.withAlpha(0.18f));
+        g.drawEllipse(tipCenter.x - topR * 0.65f, tipCenter.y - topR * 0.65f, topR * 1.30f, topR * 1.30f, 0.65f);
+    }
+
+    if (hoverJoystick_ || dragJoystick_) {
+        g.setColour((dragJoystick_ ? col::kLcdLitCenter : col::kSeqBlueLit).withAlpha(0.55f));
+        g.drawEllipse(tipCenter.x - baseR - 1.5f, tipCenter.y - baseR - 1.5f,
+                      (baseR + 1.5f) * 2.0f, (baseR + 1.5f) * 2.0f, 1.1f);
+    }
+}
+
+void ProphetVsPanel::drawDataEntryPaddle(juce::Graphics& g) const {
+    const float cx = dataSliderRect_.getCentreX();
+    const float slotTop = dataSliderRect_.getY() + 14.0f;
+    const float slotBot = dataSliderRect_.getBottom() - 16.0f;
+    const float norm = std::clamp(snap_.dataSlider, 0.0f, 1.0f);
+    const float py = slotBot - norm * (slotBot - slotTop);
+    const juce::Rectangle<float> cap(cx - 14.5f, py - 9.5f, 29.0f, 19.0f);
+
+    // Down-right studio cast shadow
+    g.setColour(juce::Colours::black.withAlpha(0.58f));
+    g.fillRoundedRectangle(cap.translated(2.4f, 3.6f), 2.5f);
+
+    // Wide matte-black wedge paddle handle
+    juce::ColourGradient body(juce::Colour(0xFF343840), cap.getX(), cap.getY(),
+                              juce::Colour(0xFF101215), cap.getX(), cap.getBottom(), false);
+    body.addColour(0.46, juce::Colour(0xFF21242A));
+    body.addColour(0.54, juce::Colour(0xFF0E1013));
+    g.setGradientFill(body);
+    g.fillRoundedRectangle(cap, 2.2f);
+
+    // Signature twin bright silver/white horizontal top ridge lines on the Prophet VS paddle
+    g.setColour(col::kChromeLight.withAlpha(0.86f));
+    g.fillRect(cap.getX() + 2.5f, cap.getCentreY() - 2.2f, cap.getWidth() - 5.0f, 1.2f);
+    g.setColour(col::kChromeMid.withAlpha(0.76f));
+    g.fillRect(cap.getX() + 2.5f, cap.getCentreY() + 1.0f, cap.getWidth() - 5.0f, 1.2f);
+
+    g.setColour((dragDataSlider_ ? col::kLcdLitCenter : (hoverDataSlider_ ? col::kSeqBlueLit : juce::Colours::white.withAlpha(0.18f))));
+    g.drawRoundedRectangle(cap.reduced(0.4f), 2.2f, (dragDataSlider_ || hoverDataSlider_) ? 1.1f : 0.7f);
+}
+
+void ProphetVsPanel::drawCartridgePortDynamic(juce::Graphics& g) const {
+    // Deep recessed metal slot housing with seated 1986 Sequential Circuits molded RAM Cartridge spine
+    g.setColour(juce::Colour(0xFF050608));
+    g.fillRoundedRectangle(cartPortRect_.reduced(1.0f), 2.0f);
+
+    const auto cart = cartPortRect_.reduced(5.5f, 4.5f);
+    // Cast shadow beneath slightly protruding molded ABS cartridge pull-lip
+    g.setColour(juce::Colours::black.withAlpha(0.75f));
+    g.fillRoundedRectangle(cart.translated(1.5f, 2.0f), 2.0f);
+
+    // Molded matte charcoal-black ABS cartridge body
+    juce::ColourGradient cartG(juce::Colour(0xFF2D3138), cart.getX(), cart.getY(),
+                               juce::Colour(0xFF14161A), cart.getX(), cart.getBottom(), false);
+    cartG.addColour(0.18, juce::Colour(0xFF252930));
+    g.setGradientFill(cartG);
+    g.fillRoundedRectangle(cart, 2.0f);
+
+    // Top-left molded plastic edge bevel catchlight
+    g.setColour(juce::Colours::white.withAlpha(0.22f));
+    g.drawLine(cart.getX() + 1.5f, cart.getY() + 0.8f, cart.getRight() - 1.5f, cart.getY() + 0.8f, 0.85f);
+
+    // Tactile molded grip ribs on left & right shoulders of the cartridge pull-edge
+    for (int side = 0; side < 2; ++side) {
+        const float gx = (side == 0) ? (cart.getX() + 5.0f) : (cart.getRight() - 15.0f);
+        for (int rib = 0; rib < 4; ++rib) {
+            const float ry = cart.getY() + 5.0f + static_cast<float>(rib) * 3.8f;
+            g.setColour(juce::Colours::black.withAlpha(0.58f));
+            g.fillRect(gx, ry, 10.0f, 1.2f);
+            g.setColour(juce::Colours::white.withAlpha(0.12f));
+            g.fillRect(gx, ry + 1.2f, 10.0f, 0.7f);
+        }
+    }
+
+    // Center Sequential electric-blue cartridge spine badge + silkscreened RAM CARTRIDGE legend
+    const auto badge = cart.reduced(19.0f, 3.0f);
+    g.setColour(snap_.ledCart ? col::kSeqBlueLit : col::kSeqBlue);
+    g.fillRect(badge.getX(), badge.getY(), badge.getWidth(), 2.8f);
+    g.setColour(snap_.ledCart ? col::kInkBright : col::kInkMain.withAlpha(0.85f));
+    g.setFont(FontStore::get(FontRole::BoldItalic, 8.0f));
+    g.drawText(snap_.ledCart ? "RAM CART [ON]" : "RAM CARTRIDGE",
+               badge.withTrimmedTop(3.5f), juce::Justification::centred, false);
+
+    if (hoverCartPort_) {
+        g.setColour(col::kSeqBlueLit.withAlpha(0.80f));
+        g.drawRoundedRectangle(cartPortRect_.reduced(0.5f), 2.0f, 1.0f);
+    }
+}
+
+void ProphetVsPanel::drawRoutingMatrixActiveDots(juce::Graphics& g) const {
+    const auto r = routingMatrixRect_;
+    const float gridX = r.getX() + 58.0f;
+    const float gridY = r.getY() + 48.0f;
+    const float cellW = 14.0f;
+    const float cellH = 12.5f;
+
+    for (int row = 0; row < 7; ++row) {
+        for (int colIdx = 0; colIdx < 7; ++colIdx) {
+            if (!kRoutingDotExists[row][colIdx])
+                continue;
+            if (!pvsparams::isRoutingCellActive(snap_.editRam.data(), row, colIdx))
+                continue;
+            const float cx = gridX + (static_cast<float>(colIdx) + 0.5f) * cellW;
+            const float cy = gridY + (static_cast<float>(row) + 0.5f) * cellH;
+            // Subtle warm-aqua telemetry glow indicating active patch routing
+            g.setColour(col::kLcdLitCenter.withAlpha(0.28f));
+            g.fillEllipse(cx - 5.0f, cy - 5.0f, 10.0f, 10.0f);
+            g.setColour(col::kLcdLitCenter);
+            g.fillEllipse(cx - 2.3f, cy - 2.3f, 4.6f, 4.6f);
+        }
+    }
+}
+
+// Authentic 1986 Prophet VS Pitch & Mod wheels: smooth semi-gloss solid-black thermoplastic drums
+// with single deep half-round U-shaped concave thumb scoop emerging directly from narrow steel slots.
+void ProphetVsPanel::drawProphetWheel(juce::Graphics& g, juce::Rectangle<float> slotRect,
+                                      float norm01, bool centerOrigin, bool hovered, bool dragging) const {
+    // Narrow rectangular cutout cut directly into flat matte-black powder-coated steel (no bezel/dish)
+    g.setColour(juce::Colour(0xFF040507));
+    g.fillRoundedRectangle(slotRect.expanded(1.2f, 1.2f), 2.0f);
+
+    // Subtle top-left cut-steel edge highlight & inner wall shadow
+    g.setColour(juce::Colours::white.withAlpha(0.14f));
+    g.drawLine(slotRect.getX() - 1.0f, slotRect.getBottom() + 1.4f,
+               slotRect.getRight() + 1.0f, slotRect.getBottom() + 1.4f, 0.9f);
+    g.drawLine(slotRect.getRight() + 1.4f, slotRect.getY() - 1.0f,
+               slotRect.getRight() + 1.4f, slotRect.getBottom() + 1.0f, 0.9f);
+
+    const auto wheel = slotRect.reduced(1.5f, 3.0f);
+    juce::Graphics::ScopedSaveState ss(g);
+    g.reduceClipRegion(wheel.toNearestInt());
+
+    // Smooth semi-gloss solid-black molded thermoplastic drum cylinder (zero knurling/ribs/neon)
+    {
+        juce::ColourGradient cylV(juce::Colour(0xFF07080A), wheel.getX(), wheel.getY(),
+                                  juce::Colour(0xFF060709), wheel.getX(), wheel.getBottom(), false);
+        cylV.addColour(0.16, juce::Colour(0xFF1A1D22));
+        cylV.addColour(0.36, juce::Colour(0xFF393D45)); // studio top-left 11 o'clock specular crest
+        cylV.addColour(0.54, juce::Colour(0xFF21242A));
+        cylV.addColour(0.80, juce::Colour(0xFF0F1115));
+        g.setGradientFill(cylV);
+        g.fillRect(wheel);
+
+        // Subtle horizontal curvature roll-off across beveled solid-black drum face
+        juce::ColourGradient cylH(juce::Colours::white.withAlpha(0.14f), wheel.getX(), wheel.getCentreY(),
+                                  juce::Colours::black.withAlpha(0.45f), wheel.getRight(), wheel.getCentreY(), false);
+        cylH.addColour(0.28, juce::Colours::white.withAlpha(0.05f));
+        cylH.addColour(0.75, juce::Colours::transparentBlack);
+        g.setGradientFill(cylH);
+        g.fillRect(wheel);
+    }
+
+    // Razor-sharp semi-gloss specular rim catchlights along left & right beveled drum edges
+    g.setColour(juce::Colour(0xFF7C8492).withAlpha(0.62f));
+    g.fillRect(wheel.getX() + 0.5f, wheel.getY() + 2.0f, 1.2f, wheel.getHeight() - 4.0f);
+    g.setColour(juce::Colour(0xFF545B66).withAlpha(0.40f));
+    g.fillRect(wheel.getRight() - 1.6f, wheel.getY() + 4.0f, 1.0f, wheel.getHeight() - 8.0f);
+
+    // Iconic Prophet VS single deep half-round U-shaped concave thumb scoop rotated cleanly in perspective
+    // Pitch Wheel: centerOrigin=true (0.5 -> angle 0); Mod Wheel: centerOrigin=false (0.0 rests rolled down).
+    const float angle = centerOrigin
+        ? ((0.5f - std::clamp(norm01, 0.0f, 1.0f)) * 2.15f)
+        : ((0.58f - std::clamp(norm01, 0.0f, 1.0f)) * 1.95f);
+    const float radiusY = wheel.getHeight() * 0.45f;
+    const float notchY = wheel.getCentreY() + std::sin(angle) * radiusY;
+    const float foreshorten = std::max(0.22f, std::cos(angle));
+    const float notchH = 19.0f * foreshorten;
+    const juce::Rectangle<float> scoop(wheel.getX() + 1.0f, notchY - notchH * 0.5f, wheel.getWidth() - 2.0f, notchH);
+
+    // Deep concave U-cavity shading with curved inner thumb-scoop bowl
+    juce::ColourGradient cavity(juce::Colour(0xFF020305), scoop.getX(), scoop.getY(),
+                                juce::Colour(0xFF313640), scoop.getX(), scoop.getBottom(), false);
+    cavity.addColour(0.28, juce::Colour(0xFF050608));
+    cavity.addColour(0.68, juce::Colour(0xFF13161C));
+    cavity.addColour(0.90, juce::Colour(0xFF282D36));
+    g.setGradientFill(cavity);
+    g.fillRoundedRectangle(scoop, std::min(5.5f, notchH * 0.45f));
+
+    // Curved inner wall depth shadow on left/right of U-scoop cutout
+    juce::ColourGradient sideWall(juce::Colours::black.withAlpha(0.65f), scoop.getX(), scoop.getCentreY(),
+                                  juce::Colours::black.withAlpha(0.75f), scoop.getRight(), scoop.getCentreY(), false);
+    sideWall.addColour(0.22, juce::Colours::transparentBlack);
+    sideWall.addColour(0.78, juce::Colours::transparentBlack);
+    g.setGradientFill(sideWall);
+    g.fillRoundedRectangle(scoop, std::min(5.5f, notchH * 0.45f));
+
+    // Crisp semi-gloss specular beveled rim highlights along upper & lower U-scoop lips
+    g.setColour(juce::Colours::black.withAlpha(0.88f));
+    g.drawLine(scoop.getX() + 0.8f, scoop.getY() + 0.4f, scoop.getRight() - 0.8f, scoop.getY() + 0.4f, 1.15f);
+    g.setColour(juce::Colour(0xFFB4BCCB).withAlpha(0.82f * foreshorten));
+    g.drawLine(scoop.getX() + 1.0f, scoop.getBottom() - 0.5f, scoop.getRight() - 1.0f, scoop.getBottom() - 0.5f, 1.35f);
+    g.setColour(juce::Colours::white.withAlpha(0.36f * foreshorten));
+    g.drawLine(scoop.getX() + 1.5f, scoop.getY() - 0.9f, scoop.getRight() - 1.5f, scoop.getY() - 0.9f, 1.0f);
+
+    // Top & bottom slot recess occlusion shadows
+    juce::ColourGradient topOcc(juce::Colours::black.withAlpha(0.88f), wheel.getX(), wheel.getY(),
+                                juce::Colours::transparentBlack, wheel.getX(), wheel.getY() + 15.0f, false);
+    g.setGradientFill(topOcc);
+    g.fillRect(wheel.getX(), wheel.getY(), wheel.getWidth(), 15.0f);
+
+    juce::ColourGradient botOcc(juce::Colours::transparentBlack, wheel.getX(), wheel.getBottom() - 16.0f,
+                                juce::Colours::black.withAlpha(0.90f), wheel.getX(), wheel.getBottom(), false);
+    g.setGradientFill(botOcc);
+    g.fillRect(wheel.getX(), wheel.getBottom() - 16.0f, wheel.getWidth(), 16.0f);
+
+    if (hovered || dragging) {
+        g.setColour((dragging ? col::kLcdLitCenter : col::kSeqBlueLit).withAlpha(0.45f));
+        g.drawRect(wheel.reduced(0.4f), 0.9f);
+    }
+}
+
+void ProphetVsPanel::drawWheelBay(juce::Graphics& g) const {
+    const float pitchNorm = std::clamp((snap_.pitchWheel + 1.0f) * 0.5f, 0.0f, 1.0f);
+    const float modNorm   = std::clamp(snap_.modWheel, 0.0f, 1.0f);
+    drawProphetWheel(g, pitchWheelRect_, pitchNorm, true,  hoverPitchWheel_, dragPitchWheel_);
+    drawProphetWheel(g, modWheelRect_,   modNorm,   false, hoverModWheel_,   dragModWheel_);
+}
+
+void ProphetVsPanel::drawKeybed(juce::Graphics& g) const {
+    const auto r = keybedRect_;
+    const float feltH = 6.5f;
+    const float keysY = r.getY() + feltH;
+    const float keysH = r.getHeight() - feltH;
+
+    // Authentic BLACK dust felt tucked cleanly beneath folded matte-black steel overhang (zero red felt!)
+    g.setColour(juce::Colour(0xFF090A0C));
+    g.fillRect(r.getX(), r.getY(), r.getWidth(), feltH);
+    g.setColour(juce::Colour(0xFF17191E));
+    g.drawLine(r.getX(), r.getY() + feltH - 0.8f, r.getRight(), r.getY() + feltH - 0.8f, 0.8f);
+
+    // 36 white keys across C2..C7 (MIDI 36..96)
+    constexpr int kNumWhite = 36;
+    const float wkW = r.getWidth() / static_cast<float>(kNumWhite);
+    const float bkW = wkW * 0.60f;
+    const float bkH = keysH * 0.62f;
+
+    int whiteIdx = 0;
+    for (int midi = 36; midi <= 96; ++midi) {
+        if (isBlackPitchClass(midi % 12))
+            continue;
+        const float x = r.getX() + static_cast<float>(whiteIdx) * wkW;
+        const bool held = snap_.heldNotes[static_cast<size_t>(midi)];
+        const juce::Rectangle<float> kr(x + 0.45f, keysY, wkW - 0.9f, keysH);
+
+        // Warm-ivory sculpted synth-action key with realistic top overhang shade & depressed contact shading
+        juce::ColourGradient wg(held ? juce::Colour(0xFFD0DCE4) : juce::Colour(0xFFDCD8CC),
+                                kr.getX(), kr.getY(),
+                                held ? juce::Colour(0xFFE3EDF3) : juce::Colour(0xFFF4F1E8),
+                                kr.getX(), kr.getBottom() - 10.0f, false);
+        wg.addColour(0.14, held ? juce::Colour(0xFFDAE6EE) : juce::Colour(0xFFECE9DF));
+        g.setGradientFill(wg);
+        g.fillRoundedRectangle(kr, 2.2f);
+
+        // Front lip thickness bevel with warm ivory top edge highlight
+        const float lipH = held ? 4.2f : 8.0f;
+        g.setColour(held ? juce::Colour(0xFFA2BAC9) : juce::Colour(0xFFC0B9A9));
+        g.fillRoundedRectangle(kr.getX(), kr.getBottom() - lipH, kr.getWidth(), lipH, 1.8f);
+        g.setColour(juce::Colours::white.withAlpha(held ? 0.16f : 0.42f));
+        g.drawLine(kr.getX() + 1.0f, kr.getBottom() - lipH, kr.getRight() - 1.0f, kr.getBottom() - lipH, 0.85f);
+
+        // Refined Sequential-blue subtle active-key indicator lip (replaces loud v1 mint fill)
+        if (held) {
+            g.setColour(col::kSeqBlueLit.withAlpha(0.85f));
+            g.fillRoundedRectangle(kr.getX() + 3.0f, kr.getBottom() - lipH - 4.0f, kr.getWidth() - 6.0f, 3.0f, 1.2f);
+        }
+
+        // Crisp inter-key shadow seam
+        g.setColour(juce::Colour(0xFF1A1C20));
+        g.drawLine(x, keysY, x, kr.getBottom() - 2.0f, 0.85f);
+        ++whiteIdx;
+    }
+
+    // 25 glossy beveled piano-black sharps with asymmetrical SHIFT[12] offsets
+    whiteIdx = 0;
+    for (int midi = 36; midi <= 96; ++midi) {
+        const int pc = midi % 12;
+        if (!isBlackPitchClass(pc)) {
+            ++whiteIdx;
+            continue;
+        }
+        const float boundaryX = r.getX() + static_cast<float>(whiteIdx) * wkW;
+        const float shiftPx = kBlackKeyShift[pc] * bkW;
+        const float x = boundaryX - bkW * 0.5f + shiftPx;
+        const bool held = snap_.heldNotes[static_cast<size_t>(midi)];
+        const juce::Rectangle<float> br(x, keysY, bkW, bkH);
+
+        // Cast shadow onto adjacent white key to the right
+        g.setColour(juce::Colours::black.withAlpha(held ? 0.24f : 0.42f));
+        g.fillRoundedRectangle(br.translated(2.2f, 3.2f), 2.0f);
+
+        // Beveled obsidian body
+        juce::ColourGradient bBody(juce::Colour(0xFF2B2F36), br.getX(), br.getY(),
+                                   juce::Colour(0xFF0A0B0E), br.getRight(), br.getBottom(), false);
+        g.setGradientFill(bBody);
+        g.fillRoundedRectangle(br, 2.0f);
+
+        // Elevated glossy top playing facet
+        const auto topFacet = br.reduced(2.2f, 2.0f).withTrimmedBottom(held ? 6.0f : 11.0f);
+        juce::ColourGradient bTop(held ? juce::Colour(0xFF263B4D) : juce::Colour(0xFF343841),
+                                  topFacet.getX(), topFacet.getY(),
+                                  held ? juce::Colour(0xFF15202B) : juce::Colour(0xFF15171C),
+                                  topFacet.getRight(), topFacet.getBottom(), false);
+        g.setGradientFill(bTop);
+        g.fillRoundedRectangle(topFacet, 1.5f);
+
+        // Top-left specular catchlight along sharp bevel
+        g.setColour(juce::Colours::white.withAlpha(0.22f));
+        g.drawLine(topFacet.getX() + 1.0f, topFacet.getY() + 0.6f,
+                   topFacet.getX() + 1.0f, topFacet.getBottom() - 1.0f, 0.8f);
 
         if (held) {
-            juce::ColourGradient kg(juce::Colour(0xFF4ADCB5), kr.getX(), kr.getY(),
-                                    juce::Colour(0xFF96FFE2), kr.getX(), kr.getBottom() - lipH, false);
-            g.setGradientFill(kg);
-            g.fillRoundedRectangle(kr.withTrimmedBottom(lipH - 2.0f), 2.5f);
-            g.setColour(juce::Colour(0xFF28967A));
-            g.fillRect(kr.getX(), kr.getBottom() - lipH + 2.0f, kr.getWidth(), lipH - 2.0f);
-        } else {
-            juce::ColourGradient kg(juce::Colour(0xFFDAD6CA), kr.getX(), kr.getY(),
-                                    juce::Colour(0xFFF6F4EC), kr.getX(), kr.getBottom() - lipH, false);
-            kg.addColour(0.12, juce::Colour(0xFFEFEDE4));
-            g.setGradientFill(kg);
-            g.fillRoundedRectangle(kr.withTrimmedBottom(lipH - 2.0f), 2.5f);
-
-            // Sculpted 3D front key face lip
-            juce::ColourGradient lipG(juce::Colour(0xFFC5C0B4), kr.getX(), kr.getBottom() - lipH,
-                                      juce::Colour(0xFF9E998C), kr.getX(), kr.getBottom(), false);
-            g.setGradientFill(lipG);
-            g.fillRoundedRectangle(kr.getX(), kr.getBottom() - lipH, kr.getWidth(), lipH, 2.0f);
-            g.setColour(juce::Colour(0x88FFFFFF));
-            g.fillRect(kr.getX() + 1.0f, kr.getBottom() - lipH, kr.getWidth() - 2.0f, 1.0f);
+            g.setColour(col::kLcdLitCenter.withAlpha(0.90f));
+            g.fillRoundedRectangle(topFacet.getX() + 2.0f, topFacet.getBottom() - 3.5f,
+                                   topFacet.getWidth() - 4.0f, 2.6f, 1.0f);
         }
-
-        // Subtle octave C labels (C2..C7)
-        if ((n % 12) == 0) {
-            int oct = (n / 12) - 1;
-            g.setFont(juce::Font(juce::FontOptions(tfArchivo_).withHeight(9.5f)));
-            g.setColour(held ? juce::Colour(0xFF0A3028) : juce::Colour(0xFF7B776D));
-            g.drawText(juce::String("C") + juce::String(oct),
-                       juce::Rectangle<float>(kr.getX(), kr.getBottom() - lipH - 16.0f, kr.getWidth(), 14.0f),
-                       juce::Justification::centred);
-        }
-
-        kx += wkW;
     }
 
-    // Soft cast shadow beneath crimson felt onto all white keys
-    juce::ColourGradient topSh(juce::Colour(0x66000000), 0.0f, keyTop,
-                               juce::Colour(0x00000000), 0.0f, keyTop + 10.0f, false);
-    g.setGradientFill(topSh);
-    g.fillRect(keyboardRect_.getX(), keyTop, keyboardRect_.getWidth(), 10.0f);
-
-    // 2. Ebony 3D Sculpted Sharp Keys with angled facets & soft drop shadows
-    kx = keyboardRect_.getX();
-    const float bhKey = keyH * 0.60f;
-    const float bwKey = wkW * 0.62f;
-    for (int n = startNote; n <= endNote; ++n) {
-        if (!isBlackKey(n)) { kx += wkW; continue; }
-        bool held = snap_.heldNotes[n];
-        float bx = kx - bwKey * 0.5f;
-        juce::Rectangle<float> br(bx, keyTop, bwKey, bhKey);
-
-        // Soft cast shadow onto white keys
-        g.setColour(juce::Colour(0x52000000));
-        g.fillRoundedRectangle(br.translated(2.5f, 3.0f), 2.5f);
-
-        // Ebony key base
-        juce::ColourGradient bodyG(held ? juce::Colour(0xFF1A8A6E) : juce::Colour(0xFF222630),
-                                   br.getX(), br.getY(),
-                                   held ? juce::Colour(0xFF0D4E3E) : juce::Colour(0xFF0A0B0F),
-                                   br.getX(), br.getBottom(), false);
-        g.setGradientFill(bodyG);
-        g.fillRoundedRectangle(br, 2.5f);
-
-        // Raised glossy top plateau facet
-        juce::Rectangle<float> topFace(br.getX() + 2.4f, br.getY() + 1.0f, br.getWidth() - 4.8f, br.getHeight() - 10.0f);
-        juce::ColourGradient faceG(held ? juce::Colour(0xFF3AE8BA) : juce::Colour(0xFF323745),
-                                   topFace.getX(), topFace.getY(),
-                                   held ? juce::Colour(0xFF1FA684) : juce::Colour(0xFF14171E),
-                                   topFace.getX(), topFace.getBottom(), false);
-        g.setGradientFill(faceG);
-        g.fillRoundedRectangle(topFace, 1.5f);
-
-        // Specular bevel highlight on front edge of ebony key
-        g.setColour(juce::Colour(held ? 0x60FFFFFF : 0x26FFFFFF));
-        g.fillRect(topFace.getX() + 1.0f, topFace.getBottom() - 1.5f, topFace.getWidth() - 2.0f, 1.3f);
-    }
+    // Overhead folded steel panel cast shadow across upper edge of all 61 keys
+    juce::ColourGradient overSh(juce::Colours::black.withAlpha(0.55f), r.getX(), keysY,
+                                juce::Colours::transparentBlack, r.getX(), keysY + 13.0f, false);
+    g.setGradientFill(overSh);
+    g.fillRect(r.getX(), keysY, r.getWidth(), 13.0f);
 }
 
 void ProphetVsPanel::paint(juce::Graphics& g) {
-    float sx = static_cast<float>(getWidth()) / static_cast<float>(kLogicalW);
-    float sy = static_cast<float>(getHeight()) / static_cast<float>(kLogicalH);
-    g.addTransform(juce::AffineTransform::scale(sx, sy));
+    ++paintCount_;
+    const float physScale = g.getInternalContext().getPhysicalPixelScaleFactor();
+    ensureStaticCache(physScale);
 
-    paintWoodCheeks(g);
-    paintChassis(g);
-    paintTopBar(g);
-    paintVectorStage(g);
-    paintDataFaderAndKnobs(g);
-    paintDisplayBridge(g);
-    paintModulesAndButtons(g);
-    paintWheelsAndKeyboard(g);
+    const float scaleX = static_cast<float>(getWidth()) / static_cast<float>(kLogicalW);
+    const float scaleY = static_cast<float>(getHeight()) / static_cast<float>(currentLogicalH());
+    g.addTransform(juce::AffineTransform::scale(scaleX, scaleY));
+
+    // Blit pre-baked static powder-coat faceplate (y = 0..688)
+    g.drawImage(staticBg_, juce::Rectangle<float>(0.0f, 0.0f, static_cast<float>(kLogicalW), static_cast<float>(kCompactH)),
+                juce::RectanglePlacement::stretchToFit);
+
+    // Top integrated studio utility bar
+    drawUtilityBar(g);
+
+    // Dynamic 1986 Prophet VS emissive displays, tactile switches, analog controls, wheels & keybed
+    drawLcdDisplay(g);
+    draw7SegProgramDisplay(g);
+    drawOmronSwitches(g);
+    drawVectorJoystick(g);
+
+    drawProphetKnob(g, balanceKnobRect_.getCentre(), 22.0f,
+                    std::clamp((snap_.stereoBal + 1.0f) * 0.5f, 0.0f, 1.0f),
+                    true, hoverBalance_, dragBalance_, 11);
+    drawProphetKnob(g, masterVolKnobRect_.getCentre(), 22.0f,
+                    std::clamp(snap_.masterVol, 0.0f, 1.0f),
+                    false, hoverMasterVol_, dragMasterVol_, 11);
+    drawDataEntryPaddle(g);
+    drawCartridgePortDynamic(g);
+    drawRoutingMatrixActiveDots(g);
+    drawWheelBay(g);
+    drawKeybed(g);
+
+    // Collapsible Prophet VS Full Parameter Editor Deck (y = 688..1244)
+    if (editorExpanded_)
+        editorDeck_.paint(g, snap_, steelTile_, hoverEditorSlot_, dragEditorSlot_, dragMixPt_);
 }
 
-int ProphetVsPanel::hitKeyNote(juce::Point<float> lp) const {
-    if (!keyboardRect_.contains(lp)) return -1;
-    const int startNote = 36, endNote = 96;
-    const float wkW = keyboardRect_.getWidth() / 36.0f;
-    const float keyTop = keyboardRect_.getY() + 6.0f;
-    const float keyH = keyboardRect_.getHeight() - 6.0f;
-    const float bhKey = keyH * 0.60f;
-    const float bwKey = wkW * 0.62f;
-
-    float kx = keyboardRect_.getX();
-    for (int n = startNote; n <= endNote; ++n) {
-        if (!isBlackKey(n)) { kx += wkW; continue; }
-        juce::Rectangle<float> br(kx - bwKey * 0.5f, keyTop, bwKey, bhKey);
-        if (br.contains(lp)) return n;
-    }
-    kx = keyboardRect_.getX();
-    for (int n = startNote; n <= endNote; ++n) {
-        if (isBlackKey(n)) continue;
-        juce::Rectangle<float> wr(kx, keyTop, wkW, keyH);
-        if (wr.contains(lp)) return n;
-        kx += wkW;
+int ProphetVsPanel::hitTestSwitch(juce::Point<float> lp) const noexcept {
+    for (size_t i = 0; i < switches_.size(); ++i) {
+        if (switches_[i].rect.expanded(2.0f, 2.0f).contains(lp))
+            return static_cast<int>(i);
     }
     return -1;
 }
 
-void ProphetVsPanel::mouseMove(const juce::MouseEvent& e) {
-    auto lp = toLogical(e.position);
-    int hit = -1;
-    for (size_t i = 0; i < buttons_.size(); ++i) {
-        if (buttons_[i].rect.contains(lp)) {
-            hit = static_cast<int>(i);
-            break;
-        }
-    }
-    if (hit != hoveredBtnIdx_) {
-        hoveredBtnIdx_ = hit;
-        repaint();
-    }
-    if (onHoverInfo) {
-        auto emitParam = [&](const char* id, const char* desc) {
-            if (auto* p = proc_.apvts().getParameter(id)) {
-                const float v = proc_.midiCc().valueFor(id);
-                onHoverInfo(p->getName(64), p->getText(p->convertTo0to1(v), 32),
-                            proc_.midiCc().assignment(id), proc_.midiCc().isLocked(id),
-                            proc_.midiCc().isLearning(id), desc);
+int ProphetVsPanel::hitTestKeybed(juce::Point<float> lp) const noexcept {
+    if (!keybedRect_.contains(lp))
+        return -1;
+    const float keysY = keybedRect_.getY() + 6.5f;
+    if (lp.y < keysY)
+        return -1;
+    const float keysH = keybedRect_.getHeight() - 6.5f;
+    constexpr int kNumWhite = 36;
+    const float wkW = keybedRect_.getWidth() / static_cast<float>(kNumWhite);
+    const float bkW = wkW * 0.60f;
+    const float bkH = keysH * 0.62f;
+
+    // Black keys first
+    if (lp.y <= keysY + bkH) {
+        int whiteIdx = 0;
+        for (int midi = 36; midi <= 96; ++midi) {
+            const int pc = midi % 12;
+            if (!isBlackPitchClass(pc)) {
+                ++whiteIdx;
+                continue;
             }
-        };
-        if (joyRect_.contains(lp)) {
-            emitParam("joyX", "Drag 2D Vector Joystick (A-C / B-D). Right-click for Lock/MIDI CC; double-click to center.");
-        } else if (dataSliderRect_.contains(lp)) {
-            emitParam("dataSlider", "Data Entry Slider (Shift: fine drag, Double-click: center, Right-click: MIDI CC).");
-        } else if (masterVolRect_.expanded(6.0f).contains(lp)) {
-            emitParam("masterVol", "Prophet VS Master Output Volume (Shift: fine drag, Double-click: reset).");
-        } else if (stereoBalRect_.expanded(6.0f).contains(lp)) {
-            emitParam("stereoBal", "Stereo Output Balance (Shift: fine drag, Double-click: center).");
-        } else if (modWheelRect_.expanded(4.0f).contains(lp)) {
-            emitParam("modWheel", "Modulation Wheel (Right-click: MIDI CC).");
-        } else if (btnDacMode_.contains(lp)) {
-            emitParam("authenticDac", "Toggle authentic 12-bit 31.25 kHz zero-order-hold DAC vs clean linear readout.");
-        } else if (hit >= 0) {
-            onHoverInfo(buttons_[static_cast<size_t>(hit)].label, "Switch", -1, false, false,
-                        "Hardware front-panel matrix switch (driven into MC68000 firmware).");
-        } else {
-            onHoverInfo({}, {}, -1, false, false, {});
+            const float x = keybedRect_.getX() + static_cast<float>(whiteIdx) * wkW - bkW * 0.5f + kBlackKeyShift[pc] * bkW;
+            if (lp.x >= x && lp.x <= x + bkW)
+                return midi;
         }
     }
+
+    // White keys fallback
+    const int targetWhite = std::clamp(static_cast<int>((lp.x - keybedRect_.getX()) / wkW), 0, kNumWhite - 1);
+    int wCount = 0;
+    for (int midi = 36; midi <= 96; ++midi) {
+        if (isBlackPitchClass(midi % 12))
+            continue;
+        if (wCount == targetWhite)
+            return midi;
+        ++wCount;
+    }
+    return -1;
 }
 
-void ProphetVsPanel::mouseExit(const juce::MouseEvent&) {
-    if (hoveredBtnIdx_ != -1) {
-        hoveredBtnIdx_ = -1;
-        repaint();
+int ProphetVsPanel::velocityForKeybedY(float ly) const noexcept {
+    const float keysY = keybedRect_.getY() + 6.5f;
+    const float keysH = std::max(1.0f, keybedRect_.getHeight() - 6.5f);
+    const float frac = std::clamp((ly - keysY) / keysH, 0.0f, 1.0f);
+    return std::clamp(static_cast<int>(std::lround(44.0f + frac * 83.0f)), 44, 127);
+}
+
+void ProphetVsPanel::beginActiveGesture(juce::RangedAudioParameter* primary,
+                                        juce::RangedAudioParameter* secondary) {
+    endActiveGestures();
+    activeGestureParam1_ = primary;
+    activeGestureParam2_ = secondary;
+    if (activeGestureParam1_ != nullptr)
+        activeGestureParam1_->beginChangeGesture();
+    if (activeGestureParam2_ != nullptr && activeGestureParam2_ != activeGestureParam1_)
+        activeGestureParam2_->beginChangeGesture();
+}
+
+void ProphetVsPanel::endActiveGestures() {
+    if (activeGestureParam2_ != nullptr && activeGestureParam2_ != activeGestureParam1_)
+        activeGestureParam2_->endChangeGesture();
+    if (activeGestureParam1_ != nullptr)
+        activeGestureParam1_->endChangeGesture();
+    activeGestureParam1_ = nullptr;
+    activeGestureParam2_ = nullptr;
+}
+
+void ProphetVsPanel::applyEditorParam(pvsparams::ParamId id, int rawVal) {
+    const auto& s = pvsparams::spec(id);
+    const int clamped = pvsparams::clampParam(s, rawVal);
+    const size_t idx = static_cast<size_t>(id);
+    if (snap_.paramValues[idx] == clamped)
+        return;
+    snap_.paramValues[idx] = clamped;
+    pvsparams::writeParamToWorkRam(s, snap_.editRam.data(), clamped);
+    proc_.uiSetSynthParam(id, clamped, true);
+    if (!snapshotOverrideActive_)
+        snap_ = proc_.getUiSnapshot();
+    lastVisualHash_ = hashVisualSnapshot(snap_, editorExpanded_, deterministicRender_);
+    repaint();
+}
+
+void ProphetVsPanel::applyDiscreteEditorParam(pvsparams::ParamId id, int rawVal) {
+    const auto& s = pvsparams::spec(id);
+    const int clamped = pvsparams::clampParam(s, rawVal);
+    if (snap_.getParamValue(id) == clamped)
+        return;
+    auto* p = proc_.apvts().getParameter(s.apvtsId);
+    if (p != nullptr)
+        p->beginChangeGesture();
+    applyEditorParam(id, clamped);
+    if (p != nullptr)
+        p->endChangeGesture();
+}
+
+void ProphetVsPanel::stepEditorParamByWheel(pvsparams::ParamId id, float deltaY, bool fine) {
+    if (deltaY == 0.0f)
+        return;
+    const auto& s = pvsparams::spec(id);
+    const int cur = snap_.getParamValue(id);
+    const int span = s.maxVal - s.minVal;
+    const int step = fine ? 1 : ((span >= 64) ? 2 : 1);
+    const int dir = (deltaY > 0.0f) ? 1 : -1;
+    const int next = pvsparams::clampParam(s, cur + dir * step);
+    if (next == cur)
+        return;
+    applyDiscreteEditorParam(id, next);
+}
+
+void ProphetVsPanel::applyContinuousHostParam(const juce::String& apvtsId, float rawVal,
+                                              const std::function<void(float)>& applyFn) {
+    auto* p = proc_.apvts().getParameter(apvtsId);
+    if (p == nullptr) {
+        applyFn(rawVal);
+        return;
     }
-    if (onHoverInfo)
-        onHoverInfo({}, {}, -1, false, false, {});
+    const float targetNorm = p->convertTo0to1(rawVal);
+    if (std::abs(p->getValue() - targetNorm) < 1e-5f)
+        return;
+    p->beginChangeGesture();
+    applyFn(rawVal);
+    p->endChangeGesture();
+}
+
+void ProphetVsPanel::handleFaceplateButtonPress(const SwitchSpec& sw, bool shiftHeld) {
+    // Support authentic OS r1.2 [ENTER] + key combos via Shift+click (in addition to multi-hold).
+    if (shiftHeld) {
+        if (sw.id == pvs::ButtonId::Key0 || sw.id == pvs::ButtonId::Key1 || sw.id == pvs::ButtonId::Key2
+            || sw.id == pvs::ButtonId::Key7 || sw.id == pvs::ButtonId::Key8 || sw.id == pvs::ButtonId::Key9
+            || sw.id == pvs::ButtonId::EditWaveform) {
+            proc_.uiPressCombo(pvs::ButtonId::Enter, sw.id);
+            refreshSnapshot();
+            return;
+        }
+    }
+    proc_.uiSetButtonHeld(sw.id, true);
+    if (!snap_.romLoaded)
+        proc_.uiTapButton(sw.id, 30);
+    refreshSnapshot();
+}
+
+void ProphetVsPanel::openParamContextMenuForTesting(const juce::String& paramId,
+                                                    juce::Rectangle<float> anchorLogical) {
+    openUnifiedParamMenu({ paramId }, anchorLogical);
+}
+
+// Unified Right-click / Alt-click menu: strictly "Lock Param", "CC Assignment", and "Value" (zero padlocks).
+void ProphetVsPanel::openUnifiedParamMenu(const std::vector<juce::String>& paramIds,
+                                          juce::Rectangle<float> anchorLogical) {
+    if (paramIds.empty())
+        return;
+    juce::PopupMenu root;
+    root.setLookAndFeel(&popupLaf_);
+
+    if (paramIds.size() == 1u) {
+        const juce::String& pid = paramIds.front();
+        proc_.midiCc().addLockMenuItem(root, pid, 1);
+
+        juce::PopupMenu ccSub;
+        proc_.midiCc().addMenuItems(ccSub, pid, 10000);
+        root.addSubMenu("CC Assignment", ccSub);
+
+        juce::PopupMenu valSub;
+        std::vector<float> vals;
+        proc_.midiCc().addValueMenuItems(valSub, pid, vals, 20000);
+        root.addSubMenu("Value", valSub);
+
+        ++openMenuCount_;
+        root.showMenuAsync(
+            juce::PopupMenu::Options()
+                .withTargetScreenArea(logicalToScreenRect(anchorLogical))
+                .withDeletionCheck(*this),
+            [safe = juce::Component::SafePointer<ProphetVsPanel>(this), pid, vals](int sel) {
+                if (safe == nullptr)
+                    return;
+                safe->openMenuCount_ = std::max(0, safe->openMenuCount_ - 1);
+                if (sel <= 0)
+                    return;
+                if (safe->proc_.midiCc().applyLockMenuItem(pid, sel, 1))
+                    return;
+                if (safe->proc_.midiCc().applyMenuItem(pid, sel, 10000))
+                    return;
+                const int valIdx = sel - 20000;
+                if (valIdx >= 0 && valIdx < static_cast<int>(vals.size())) {
+                    auto* p = safe->proc_.apvts().getParameter(pid);
+                    if (p != nullptr && std::abs(p->getValue() - vals[static_cast<size_t>(valIdx)]) >= 1e-4f) {
+                        safe->proc_.midiCc().applyValueMenuItem(pid, sel, vals, 20000);
+                        safe->refreshSnapshot();
+                    }
+                }
+            });
+        return;
+    }
+
+    // Multi-parameter control (e.g., Vector Joystick X & Y)
+    juce::PopupMenu lockSub;
+    juce::PopupMenu ccSub;
+    juce::PopupMenu valSub;
+    std::vector<std::vector<float>> allVals(paramIds.size());
+    for (size_t i = 0; i < paramIds.size(); ++i) {
+        auto* p = proc_.apvts().getParameter(paramIds[i]);
+        const juce::String name = (p != nullptr) ? p->getName(64) : paramIds[i];
+        lockSub.addItem(static_cast<int>(i) + 1, name, true, proc_.midiCc().isLocked(paramIds[i]));
+        juce::PopupMenu ccP;
+        proc_.midiCc().addMenuItems(ccP, paramIds[i], 10001 + static_cast<int>(i) * 130);
+        ccSub.addSubMenu(name, ccP);
+        juce::PopupMenu valP;
+        proc_.midiCc().addValueMenuItems(valP, paramIds[i], allVals[i], 20000 + static_cast<int>(i) * 100);
+        valSub.addSubMenu(name, valP);
+    }
+    root.addSubMenu("Lock Param", lockSub);
+    root.addSubMenu("CC Assignment", ccSub);
+    root.addSubMenu("Value", valSub);
+
+    ++openMenuCount_;
+    root.showMenuAsync(
+        juce::PopupMenu::Options()
+            .withTargetScreenArea(logicalToScreenRect(anchorLogical))
+            .withDeletionCheck(*this),
+        [safe = juce::Component::SafePointer<ProphetVsPanel>(this), paramIds, allVals](int sel) {
+            if (safe == nullptr)
+                return;
+            safe->openMenuCount_ = std::max(0, safe->openMenuCount_ - 1);
+            if (sel <= 0)
+                return;
+            if (sel >= 20000) {
+                const size_t idx = static_cast<size_t>((sel - 20000) / 100);
+                const int valIdx = (sel - 20000) % 100;
+                if (idx < paramIds.size() && valIdx >= 0 && valIdx < static_cast<int>(allVals[idx].size())) {
+                    auto* p = safe->proc_.apvts().getParameter(paramIds[idx]);
+                    if (p != nullptr && std::abs(p->getValue() - allVals[idx][static_cast<size_t>(valIdx)]) >= 1e-4f) {
+                        safe->proc_.midiCc().applyValueMenuItem(paramIds[idx], sel, allVals[idx],
+                                                                20000 + static_cast<int>(idx) * 100);
+                        safe->refreshSnapshot();
+                    }
+                }
+                return;
+            }
+            if (sel >= 10000) {
+                const size_t idx = static_cast<size_t>((sel - 10000) / 130);
+                if (idx < paramIds.size())
+                    safe->proc_.midiCc().applyMenuItem(paramIds[idx], sel, 10001 + static_cast<int>(idx) * 130);
+                return;
+            }
+            const size_t idx = static_cast<size_t>(sel - 1);
+            if (idx < paramIds.size())
+                safe->proc_.midiCc().applyLockMenuItem(paramIds[idx], 1, 1);
+        });
+}
+
+void ProphetVsPanel::openBankMenu() {
+    juce::PopupMenu menu;
+    menu.setLookAndFeel(&popupLaf_);
+    const auto& banks = OpenAmProphetVsProcessor::bundledBanks();
+
+    menu.addSectionHeader("Active Bank Target");
+    menu.addItem(1, "Internal NVRAM (00-99)", true, !snap_.ledCart);
+    menu.addItem(2, "Virtual RAM Cartridge (00-99)", true, snap_.ledCart);
+    menu.addSeparator();
+
+    menu.addSectionHeader("Load Pre-Bundled Bank -> Internal NVRAM");
+    for (size_t i = 0; i < banks.size(); ++i)
+        menu.addItem(100 + static_cast<int>(i), banks[i].displayName, true, !snap_.ledCart && snap_.activeBankIdx == static_cast<int>(i));
+
+    menu.addSeparator();
+    menu.addSectionHeader("Load Pre-Bundled Bank -> Virtual RAM Cartridge");
+    for (size_t i = 0; i < banks.size(); ++i)
+        menu.addItem(200 + static_cast<int>(i), banks[i].displayName, true, snap_.ledCart && snap_.activeCartBankIdx == static_cast<int>(i));
+
+    menu.addSeparator();
+    menu.addItem(300, "Open Full Patch Browser...");
+
+    ++openMenuCount_;
+    menu.showMenuAsync(
+        juce::PopupMenu::Options()
+            .withTargetScreenArea(logicalToScreenRect(getBankButtonRect()))
+            .withDeletionCheck(*this),
+        [safe = juce::Component::SafePointer<ProphetVsPanel>(this)](int sel) {
+            if (safe == nullptr)
+                return;
+            safe->openMenuCount_ = std::max(0, safe->openMenuCount_ - 1);
+            if (sel <= 0)
+                return;
+            if (sel == 1) { safe->proc_.uiSetCartridgeActive(false); safe->refreshSnapshot(); return; }
+            if (sel == 2) { safe->proc_.uiSetCartridgeActive(true);  safe->refreshSnapshot(); return; }
+            if (sel == 300) {
+                if (safe->callbacks_.onOpenPatchBrowser)
+                    safe->callbacks_.onOpenPatchBrowser();
+                return;
+            }
+            if (sel >= 100 && sel < 200) {
+                safe->proc_.loadBundledBank(sel - 100, false);
+                safe->proc_.uiSetCartridgeActive(false);
+                safe->refreshSnapshot();
+                if (safe->callbacks_.onPatchOrBankChanged)
+                    safe->callbacks_.onPatchOrBankChanged();
+                return;
+            }
+            if (sel >= 200 && sel < 300) {
+                safe->proc_.loadBundledBank(sel - 200, true);
+                safe->proc_.uiSetCartridgeActive(true);
+                safe->refreshSnapshot();
+                if (safe->callbacks_.onPatchOrBankChanged)
+                    safe->callbacks_.onPatchOrBankChanged();
+            }
+        });
+}
+
+void ProphetVsPanel::openSaveSysexMenu() {
+    juce::PopupMenu menu;
+    menu.setLookAndFeel(&popupLaf_);
+    menu.addItem(1, "Export Current Program (169 B .syx)");
+    menu.addItem(2, "Export All-100 Program Bank (16,405 B .syx)");
+    menu.addItem(3, "Export All-32 User Waves (12,293 B .syx)");
+
+    ++openMenuCount_;
+    menu.showMenuAsync(
+        juce::PopupMenu::Options()
+            .withTargetScreenArea(logicalToScreenRect(getTopActionRect(ActSaveSyx)))
+            .withDeletionCheck(*this),
+        [safe = juce::Component::SafePointer<ProphetVsPanel>(this)](int sel) {
+            if (safe == nullptr)
+                return;
+            safe->openMenuCount_ = std::max(0, safe->openMenuCount_ - 1);
+            if (sel >= 1 && sel <= 3)
+                safe->openSysexSaveChooser(sel);
+        });
+}
+
+void ProphetVsPanel::openCartridgeMenu() {
+    juce::PopupMenu menu;
+    menu.setLookAndFeel(&popupLaf_);
+    menu.addItem(1, snap_.ledCart ? "Switch to Internal NVRAM" : "Switch to Virtual RAM Cartridge");
+    menu.addSeparator();
+    menu.addItem(2, "Load Cartridge Image (.bin)...");
+    menu.addItem(3, "Export Cartridge Image (.bin)...");
+
+    ++openMenuCount_;
+    menu.showMenuAsync(
+        juce::PopupMenu::Options()
+            .withTargetScreenArea(logicalToScreenRect(cartPortRect_))
+            .withDeletionCheck(*this),
+        [safe = juce::Component::SafePointer<ProphetVsPanel>(this)](int sel) {
+            if (safe == nullptr)
+                return;
+            safe->openMenuCount_ = std::max(0, safe->openMenuCount_ - 1);
+            if (sel == 1) { safe->proc_.uiSetCartridgeActive(!safe->snap_.ledCart); safe->refreshSnapshot(); return; }
+            if (sel == 2) { safe->openCartridgeImportChooser(); return; }
+            if (sel == 3) { safe->openCartridgeExportChooser(); }
+        });
+}
+
+void ProphetVsPanel::openRomChooser() {
+    fileChooser_ = std::make_unique<juce::FileChooser>(
+        "Select Sequential Circuits Prophet VS ROM (.bin / .rom / .zip)", juce::File(), "*.bin;*.BIN;*.rom;*.zip");
+    fileChooser_->launchAsync(
+        juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        [safe = juce::Component::SafePointer<ProphetVsPanel>(this)](const juce::FileChooser& fc) {
+            if (safe == nullptr)
+                return;
+            const auto f = fc.getResult();
+            juce::String status;
+            if (f.existsAsFile()) {
+                safe->proc_.loadRomFile(f, status);
+                safe->refreshSnapshot();
+            }
+        });
+}
+
+void ProphetVsPanel::openSysexImportChooser() {
+    fileChooser_ = std::make_unique<juce::FileChooser>(
+        "Import Prophet VS SysEx / MIDI Bank (.syx / .mid / .zip)", juce::File(), "*.syx;*.SYX;*.mid;*.MID;*.zip");
+    fileChooser_->launchAsync(
+        juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        [safe = juce::Component::SafePointer<ProphetVsPanel>(this)](const juce::FileChooser& fc) {
+            if (safe == nullptr)
+                return;
+            const auto f = fc.getResult();
+            juce::String status;
+            if (f.existsAsFile()) {
+                safe->proc_.loadSysexFile(f, status);
+                safe->refreshSnapshot();
+                if (safe->callbacks_.onPatchOrBankChanged)
+                    safe->callbacks_.onPatchOrBankChanged();
+            }
+        });
+}
+
+void ProphetVsPanel::openSysexSaveChooser(int mode) {
+    const juce::String title = (mode == 1) ? "Export Current Program (.syx)"
+                             : (mode == 2 ? "Export All-100 Program Bank (.syx)"
+                                          : "Export All-32 User Waves (.syx)");
+    fileChooser_ = std::make_unique<juce::FileChooser>(title, juce::File(), "*.syx");
+    fileChooser_->launchAsync(
+        juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
+        [safe = juce::Component::SafePointer<ProphetVsPanel>(this), mode](const juce::FileChooser& fc) {
+            if (safe == nullptr)
+                return;
+            const auto dest = fc.getResult();
+            if (dest == juce::File())
+                return;
+            juce::String msg;
+            if (mode == 1) { safe->proc_.exportCurrentProgramSysex(dest, msg); return; }
+            if (mode == 2) { safe->proc_.exportProgramBankSysex(dest, msg); return; }
+            safe->proc_.exportWaveBankSysex(dest, msg);
+        });
+}
+
+void ProphetVsPanel::openCartridgeImportChooser() {
+    fileChooser_ = std::make_unique<juce::FileChooser>(
+        "Load Virtual RAM Cartridge (.bin)", juce::File(), "*.bin;*.BIN");
+    fileChooser_->launchAsync(
+        juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        [safe = juce::Component::SafePointer<ProphetVsPanel>(this)](const juce::FileChooser& fc) {
+            if (safe == nullptr)
+                return;
+            const auto f = fc.getResult();
+            if (f.existsAsFile()) {
+                safe->proc_.loadCartridgeFile(f);
+                safe->refreshSnapshot();
+            }
+        });
+}
+
+void ProphetVsPanel::openCartridgeExportChooser() {
+    fileChooser_ = std::make_unique<juce::FileChooser>(
+        "Export Virtual RAM Cartridge (.bin)", juce::File(), "*.bin");
+    fileChooser_->launchAsync(
+        juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
+        [safe = juce::Component::SafePointer<ProphetVsPanel>(this)](const juce::FileChooser& fc) {
+            if (safe == nullptr)
+                return;
+            const auto f = fc.getResult();
+            if (f != juce::File())
+                safe->proc_.exportCartridgeFile(f);
+        });
 }
 
 void ProphetVsPanel::mouseDown(const juce::MouseEvent& e) {
-    if (qwertyEnabled_)
-        grabKeyboardFocus();
-    auto lp = toLogical(e.position);
+    const auto lp = toLogical(e.position);
+    const bool menuTrig = isMenuTrigger(e);
 
-    if (e.mods.isPopupMenu() || e.mods.isAltDown()) {
-        if (joyRect_.contains(lp)) { proc_.midiCc().showMenu({ "joyX", "joyY" }, *this); return; }
-        if (dataSliderRect_.contains(lp)) { proc_.midiCc().showMenu("dataSlider", *this); return; }
-        if (masterVolRect_.expanded(6.0f).contains(lp)) { proc_.midiCc().showMenu("masterVol", *this); return; }
-        if (stereoBalRect_.expanded(6.0f).contains(lp)) { proc_.midiCc().showMenu("stereoBal", *this); return; }
-        if (modWheelRect_.expanded(4.0f).contains(lp)) { proc_.midiCc().showMenu("modWheel", *this); return; }
-        if (btnDacMode_.contains(lp)) { proc_.midiCc().showMenu("authenticDac", *this); return; }
-        if (filterStripRect_.contains(lp)) { proc_.midiCc().showMenu({ "filterCutoff", "filterRes", "filterEnvAmt" }, *this); return; }
-        for (int o = 0; o < 4; ++o) {
-            if (waveTileRects_[static_cast<size_t>(o)].contains(lp)) {
-                static constexpr const char* kOscIds[4] = { "oscWaveA", "oscWaveB", "oscWaveC", "oscWaveD" };
-                proc_.midiCc().showMenu(kOscIds[o], *this);
+    // 1. Slim Studio Utility Bar (y = 0..34)
+    if (lp.y < static_cast<float>(kUtilityH)) {
+        if (getEditorToggleRect().contains(lp)) {
+            if (!menuTrig)
+                setEditorExpanded(!editorExpanded_);
+            return;
+        }
+        if (getTopActionRect(ActDacMode).contains(lp)) {
+            if (menuTrig) {
+                openUnifiedParamMenu({ "authenticDac" }, getTopActionRect(ActDacMode));
                 return;
             }
+            const bool next = !snap_.authenticDac;
+            auto* p = proc_.apvts().getParameter("authenticDac");
+            if (p != nullptr) p->beginChangeGesture();
+            proc_.uiSetAuthenticDac(next, true);
+            if (p != nullptr) p->endChangeGesture();
+            refreshSnapshot();
+            return;
         }
+        if (menuTrig)
+            return;
+
+        if (getBankButtonRect().contains(lp)) { openBankMenu(); return; }
+        if (getPatchStepRect(false).contains(lp)) {
+            heldPatchStep_ = 0;
+            patchStepHoldTicks_ = 0;
+            proc_.uiSelectProgram((proc_.getCurrentProgram() + 99) % 100);
+            refreshSnapshot();
+            if (callbacks_.onPatchOrBankChanged) callbacks_.onPatchOrBankChanged();
+            return;
+        }
+        if (getPatchStepRect(true).contains(lp)) {
+            heldPatchStep_ = 1;
+            patchStepHoldTicks_ = 0;
+            proc_.uiSelectProgram((proc_.getCurrentProgram() + 1) % 100);
+            refreshSnapshot();
+            if (callbacks_.onPatchOrBankChanged) callbacks_.onPatchOrBankChanged();
+            return;
+        }
+        if (getPatchBannerRect().contains(lp)) {
+            if (callbacks_.onOpenPatchBrowser) callbacks_.onOpenPatchBrowser();
+            return;
+        }
+        if (getTopActionRect(ActLoadRom).contains(lp))   { openRomChooser(); return; }
+        if (getTopActionRect(ActImportSyx).contains(lp)) { openSysexImportChooser(); return; }
+        if (getTopActionRect(ActSaveSyx).contains(lp))   { openSaveSysexMenu(); return; }
+        if (getTopActionRect(ActVector).contains(lp))    { if (callbacks_.onToggleVectorOverlay) callbacks_.onToggleVectorOverlay(); return; }
+        if (getTopActionRect(ActAbA).contains(lp))       { proc_.selectAbSlot(0); refreshSnapshot(); return; }
+        if (getTopActionRect(ActAbB).contains(lp))       { proc_.selectAbSlot(1); refreshSnapshot(); return; }
+        if (getTopActionRect(ActUndo).contains(lp))      { proc_.performUndo(); refreshSnapshot(); return; }
+        if (getTopActionRect(ActRedo).contains(lp))      { proc_.performRedo(); refreshSnapshot(); return; }
+        if (getTopActionRect(ActSettings).contains(lp))  { if (callbacks_.onOpenSettings) callbacks_.onOpenSettings(); return; }
+        if (getTopActionRect(ActPanic).contains(lp))     { releaseAllPerformanceInputs(); proc_.uiPanicAllNotesOff(); refreshSnapshot(); return; }
+        return;
     }
 
-    if (btnProgPrev_.contains(lp)) { proc_.uiSelectProgram((snap_.currentProgram + 99) % 100); return; }
-    if (btnProgNext_.contains(lp)) { proc_.uiSelectProgram((snap_.currentProgram + 1) % 100); return; }
-    if (btnProgMenu_.contains(lp) || lcdRect_.contains(lp)) { openProgramMenu(); return; }
-    if (btnLoadRom_.contains(lp))   { openLoadRomDialog(); return; }
-    if (btnLoadSyx_.contains(lp))   { openLoadSysexDialog(); return; }
-    if (btnSaveSyx_.contains(lp))   { openExportSysexDialog(); return; }
-    if (btnDacMode_.contains(lp))   { proc_.uiSetAuthenticDac(!snap_.authenticDac); return; }
-    if (btnInitPatch_.contains(lp)) { proc_.uiPressCombo(pvs::ButtonId::Enter, pvs::ButtonId::Key1); return; }
-    if (btnPanic_.contains(lp))     { sustainLatched_ = false; proc_.uiSetSustain(false); proc_.uiPanicAllNotesOff(); return; }
+    // 2. Collapsible Full Parameter Editor Deck (y = 688..1244)
+    if (editorExpanded_ && lp.y >= ProphetVsEditorDeck::kDeckTopY) {
+        const int mixPt = editorDeck_.hitTestMixPoint(lp, snap_);
+        if (mixPt >= 0) {
+            static constexpr pvsparams::ParamId kMixXIds[5] = {
+                pvsparams::ParamId::MixX0, pvsparams::ParamId::MixX1, pvsparams::ParamId::MixX2,
+                pvsparams::ParamId::MixX3, pvsparams::ParamId::MixX4
+            };
+            static constexpr pvsparams::ParamId kMixYIds[5] = {
+                pvsparams::ParamId::MixY0, pvsparams::ParamId::MixY1, pvsparams::ParamId::MixY2,
+                pvsparams::ParamId::MixY3, pvsparams::ParamId::MixY4
+            };
+            const auto& sx = pvsparams::spec(kMixXIds[mixPt]);
+            const auto& sy = pvsparams::spec(kMixYIds[mixPt]);
+            if (menuTrig) {
+                openUnifiedParamMenu({ sx.apvtsId, sy.apvtsId }, editorDeck_.mixDiamondRect());
+                return;
+            }
+            dragMixPt_ = mixPt;
+            beginActiveGesture(proc_.apvts().getParameter(sx.apvtsId),
+                               proc_.apvts().getParameter(sy.apvtsId));
+            mouseDrag(e);
+            return;
+        }
 
-    // Quick Hardware Macro Pills (real 68000 firmware combos!)
-    if (btnMacroRand_.contains(lp))     { proc_.uiPressCombo(pvs::ButtonId::Enter, pvs::ButtonId::Key3); return; }
-    if (btnMacroBasicMix_.contains(lp)) { proc_.uiPressCombo(pvs::ButtonId::Enter, pvs::ButtonId::Key2); return; }
-    if (btnMacroSustain_.contains(lp))  {
-        sustainLatched_ = !sustainLatched_;
-        proc_.uiSetSustain(sustainLatched_);
+        const int slotIdx = editorDeck_.hitTestParam(lp);
+        if (slotIdx < 0)
+            return;
+        const auto& slot = editorDeck_.controlSlots()[static_cast<size_t>(slotIdx)];
+        const auto& s = pvsparams::spec(slot.id);
+        if (menuTrig) {
+            openUnifiedParamMenu({ s.apvtsId }, slot.bounds);
+            return;
+        }
+        if (s.kind == pvsparams::ControlKind::Toggle) {
+            const int cur = snap_.getParamValue(slot.id);
+            applyDiscreteEditorParam(slot.id, (cur == 0) ? 1 : 0);
+            return;
+        }
+        if (s.kind == pvsparams::ControlKind::Menu) {
+            juce::PopupMenu menu;
+            menu.setLookAndFeel(&popupLaf_);
+            const int cur = snap_.getParamValue(slot.id);
+            for (int v = s.minVal; v <= s.maxVal; ++v)
+                menu.addItem(v - s.minVal + 1, pvsparams::formatValue(s, v), true, v == cur);
+            ++openMenuCount_;
+            const auto pid = slot.id;
+            const int minV = s.minVal;
+            menu.showMenuAsync(
+                juce::PopupMenu::Options()
+                    .withTargetScreenArea(logicalToScreenRect(slot.bounds))
+                    .withDeletionCheck(*this),
+                [safe = juce::Component::SafePointer<ProphetVsPanel>(this), pid, minV](int sel) {
+                    if (safe == nullptr)
+                        return;
+                    safe->openMenuCount_ = std::max(0, safe->openMenuCount_ - 1);
+                    if (sel > 0)
+                        safe->applyDiscreteEditorParam(pid, minV + sel - 1);
+                });
+            return;
+        }
+        dragEditorSlot_ = slotIdx;
+        dragLastY_ = lp.y;
+        dragAccumVal_ = static_cast<float>(snap_.getParamValue(slot.id));
+        beginActiveGesture(proc_.apvts().getParameter(s.apvtsId));
+        return;
+    }
+
+    // 3. Authentic 1986 Pitch & Mod Wheels
+    if (pitchWheelRect_.expanded(4.0f, 4.0f).contains(lp)) {
+        if (menuTrig)
+            return;
+        if (isShowing() || isOnDesktop())
+            grabKeyboardFocus();
+        dragPitchWheel_ = true;
+        dragLastY_ = lp.y;
+        dragAccumVal_ = snap_.pitchWheel;
+        return;
+    }
+    if (modWheelRect_.expanded(4.0f, 4.0f).contains(lp)) {
+        if (menuTrig) {
+            openUnifiedParamMenu({ "modWheel" }, modWheelRect_);
+            return;
+        }
+        if (isShowing() || isOnDesktop())
+            grabKeyboardFocus();
+        dragModWheel_ = true;
+        dragLastY_ = lp.y;
+        dragAccumVal_ = snap_.modWheel;
+        beginActiveGesture(proc_.apvts().getParameter("modWheel"));
+        return;
+    }
+
+    // 4. Playable 61-Key Black-Felt Keybed (vertical Y-axis velocity)
+    const int midiNote = hitTestKeybed(lp);
+    if (midiNote >= 0) {
+        if (menuTrig)
+            return;
+        if (isShowing() || isOnDesktop())
+            grabKeyboardFocus();
+        if (mouseMidiNote_ >= 0 && mouseMidiNote_ != midiNote) {
+            proc_.uiNoteOff(mouseMidiNote_);
+            snap_.heldNotes[static_cast<size_t>(mouseMidiNote_)] = false;
+        }
+        mouseMidiNote_ = midiNote;
+        const int vel = velocityForKeybedY(lp.y);
+        proc_.uiNoteOn(midiNote, vel);
+        snap_.heldNotes[static_cast<size_t>(midiNote)] = true;
         repaint();
         return;
     }
 
-    // Clicking a corner waveform tile opens Wave # selection on the real 68000!
-    for (int o = 0; o < 4; ++o) {
-        if (waveTileRects_[o].contains(lp)) {
-            proc_.uiTapButton(pvs::ButtonId::OscWave, 35);
+    // 5. Faceplate Analog Controls (Vector Joystick, Balance, Master Volume, Data Entry)
+    if (joystickRect_.contains(lp)) {
+        if (menuTrig) {
+            openUnifiedParamMenu({ "joyX", "joyY" }, joystickRect_);
             return;
         }
+        dragJoystick_ = true;
+        beginActiveGesture(proc_.apvts().getParameter("joyX"),
+                           proc_.apvts().getParameter("joyY"));
+        mouseDrag(e);
+        return;
     }
-    if (filterStripRect_.contains(lp)) {
-        proc_.uiTapButton(pvs::ButtonId::FilterCutoff, 35);
+    if (balanceKnobRect_.expanded(4.0f).contains(lp)) {
+        if (menuTrig) {
+            openUnifiedParamMenu({ "stereoBal" }, balanceKnobRect_);
+            return;
+        }
+        dragBalance_ = true;
+        dragLastY_ = lp.y;
+        dragAccumVal_ = snap_.stereoBal;
+        beginActiveGesture(proc_.apvts().getParameter("stereoBal"));
+        return;
+    }
+    if (masterVolKnobRect_.expanded(4.0f).contains(lp)) {
+        if (menuTrig) {
+            openUnifiedParamMenu({ "masterVol" }, masterVolKnobRect_);
+            return;
+        }
+        dragMasterVol_ = true;
+        dragLastY_ = lp.y;
+        dragAccumVal_ = snap_.masterVol;
+        beginActiveGesture(proc_.apvts().getParameter("masterVol"));
+        return;
+    }
+    if (dataSliderRect_.expanded(4.0f).contains(lp)) {
+        if (menuTrig) {
+            openUnifiedParamMenu({ "dataSlider" }, dataSliderRect_);
+            return;
+        }
+        dragDataSlider_ = true;
+        dragLastY_ = lp.y;
+        dragAccumVal_ = snap_.dataSlider;
+        beginActiveGesture(proc_.apvts().getParameter("dataSlider"));
         return;
     }
 
-    if (joyRect_.contains(lp)) {
-        dragTarget_ = DragTarget::Joystick;
-        proc_.uiBeginParamGesture("joyX");
-        proc_.uiBeginParamGesture("joyY");
-        mouseDrag(e);
-        return;
-    }
-    if (dataSliderRect_.contains(lp)) {
-        dragTarget_ = DragTarget::DataSlider;
-        proc_.uiBeginParamGesture("dataSlider");
-        mouseDrag(e);
-        return;
-    }
-    if (masterVolRect_.expanded(6.0f).contains(lp)) {
-        dragTarget_ = DragTarget::MasterVol;
-        proc_.uiBeginParamGesture("masterVol");
-        dragStartVal_ = snap_.masterVol;
-        dragStartY_ = lp.y;
-        return;
-    }
-    if (stereoBalRect_.expanded(6.0f).contains(lp)) {
-        dragTarget_ = DragTarget::StereoBal;
-        proc_.uiBeginParamGesture("stereoBal");
-        dragStartVal_ = snap_.stereoBal;
-        dragStartY_ = lp.y;
-        return;
-    }
-    if (pitchWheelRect_.expanded(4.0f).contains(lp)) {
-        dragTarget_ = DragTarget::PitchWheel;
-        mouseDrag(e);
-        return;
-    }
-    if (modWheelRect_.expanded(4.0f).contains(lp)) {
-        dragTarget_ = DragTarget::ModWheel;
-        proc_.uiBeginParamGesture("modWheel");
-        mouseDrag(e);
-        return;
-    }
-    if (keyboardRect_.contains(lp)) {
-        int note = hitKeyNote(lp);
-        if (note >= 0) {
-            dragTarget_ = DragTarget::Keyboard;
-            dragLastNote_ = note;
-            proc_.uiNoteOn(note, 108);
+    // 6. Far-right Cartridge Port
+    if (cartPortRect_.expanded(4.0f).contains(lp)) {
+        if (menuTrig) {
+            openCartridgeMenu();
+            return;
         }
+        proc_.uiSetCartridgeActive(!snap_.ledCart);
+        refreshSnapshot();
         return;
     }
 
-    for (size_t i = 0; i < buttons_.size(); ++i) {
-        if (buttons_[i].rect.contains(lp)) {
-            pressedBtnIdx_ = static_cast<int>(i);
-            proc_.uiSetButtonHeld(buttons_[i].id, true);
-            repaint();
-            return;
-        }
+    // 7. All-51 Omron B3J Tactile Switches
+    const int swIdx = hitTestSwitch(lp);
+    if (swIdx >= 0 && !menuTrig) {
+        heldSwitchIdx_ = swIdx;
+        handleFaceplateButtonPress(switches_[static_cast<size_t>(swIdx)], e.mods.isShiftDown());
     }
 }
 
 void ProphetVsPanel::mouseDrag(const juce::MouseEvent& e) {
-    auto lp = toLogical(e.position);
-    switch (dragTarget_) {
-        case DragTarget::Joystick: {
-            auto c = joyRect_.getCentre();
-            float r = joyRect_.getWidth() * 0.375f;
-            float nx = (lp.x - c.x) / r;
-            float ny = (c.y - lp.y) / r;
-            // Clamp inside authentic diamond (|x| + |y| <= 1.0)
-            float l1 = std::abs(nx) + std::abs(ny);
-            if (l1 > 1.0f) { nx /= l1; ny /= l1; }
-            proc_.uiSetJoystick(nx, ny);
-            break;
-        }
-        case DragTarget::DataSlider: {
-            float t = 1.0f - (lp.y - (dataSliderRect_.getY() + 14.0f)) / (dataSliderRect_.getHeight() - 28.0f);
-            proc_.uiSetDataSlider(std::clamp(t, 0.0f, 1.0f));
-            break;
-        }
-        case DragTarget::MasterVol: {
-            const float sens = e.mods.isShiftDown() ? 0.25f : 1.0f;
-            float delta = ((dragStartY_ - lp.y) / 140.0f) * sens;
-            proc_.uiSetMasterVolume(std::clamp(dragStartVal_ + delta, 0.0f, 1.0f));
-            break;
-        }
-        case DragTarget::StereoBal: {
-            const float sens = e.mods.isShiftDown() ? 0.25f : 1.0f;
-            float delta = ((dragStartY_ - lp.y) / 100.0f) * sens;
-            proc_.uiSetStereoBalance(std::clamp(dragStartVal_ + delta, -1.0f, 1.0f));
-            break;
-        }
-        case DragTarget::PitchWheel: {
-            float t = 1.0f - (lp.y - (pitchWheelRect_.getY() + 16.0f)) / (pitchWheelRect_.getHeight() - 32.0f);
-            proc_.uiSetPitchWheel(std::clamp(t * 2.0f - 1.0f, -1.0f, 1.0f));
-            break;
-        }
-        case DragTarget::ModWheel: {
-            float t = 1.0f - (lp.y - (modWheelRect_.getY() + 16.0f)) / (modWheelRect_.getHeight() - 32.0f);
-            proc_.uiSetModWheel(std::clamp(t, 0.0f, 1.0f));
-            break;
-        }
-        case DragTarget::Keyboard: {
-            int note = hitKeyNote(lp);
-            if (note >= 0 && note != dragLastNote_) {
-                if (dragLastNote_ >= 0) proc_.uiNoteOff(dragLastNote_);
-                dragLastNote_ = note;
-                proc_.uiNoteOn(note, 108);
+    if (isMenuTrigger(e))
+        return;
+    const auto lp = toLogical(e.position);
+    const float fineScale = e.mods.isShiftDown() ? 0.20f : 1.0f;
+
+    if (dragMixPt_ >= 0 && dragMixPt_ < 5) {
+        static constexpr pvsparams::ParamId kMixXIds[5] = {
+            pvsparams::ParamId::MixX0, pvsparams::ParamId::MixX1, pvsparams::ParamId::MixX2,
+            pvsparams::ParamId::MixX3, pvsparams::ParamId::MixX4
+        };
+        static constexpr pvsparams::ParamId kMixYIds[5] = {
+            pvsparams::ParamId::MixY0, pvsparams::ParamId::MixY1, pvsparams::ParamId::MixY2,
+            pvsparams::ParamId::MixY3, pvsparams::ParamId::MixY4
+        };
+        const auto pt = editorDeck_.screenToMixPoint(lp);
+        const int ix = std::clamp(static_cast<int>(std::lround(pt.x * 63.0f)), -64, 63);
+        const int iy = std::clamp(static_cast<int>(std::lround(pt.y * 63.0f)), -64, 63);
+        applyEditorParam(kMixXIds[dragMixPt_], ix);
+        applyEditorParam(kMixYIds[dragMixPt_], iy);
+        return;
+    }
+
+    if (dragEditorSlot_ >= 0 && dragEditorSlot_ < static_cast<int>(editorDeck_.controlSlots().size())) {
+        const auto& slot = editorDeck_.controlSlots()[static_cast<size_t>(dragEditorSlot_)];
+        const auto& s = pvsparams::spec(slot.id);
+        const float dy = dragLastY_ - lp.y;
+        dragLastY_ = lp.y;
+        const float span = static_cast<float>(std::max(1, s.maxVal - s.minVal));
+        const float sensitivity = (span / 130.0f) * fineScale;
+        dragAccumVal_ = std::clamp(dragAccumVal_ + dy * sensitivity,
+                                   static_cast<float>(s.minVal), static_cast<float>(s.maxVal));
+        applyEditorParam(slot.id, static_cast<int>(std::lround(dragAccumVal_)));
+        return;
+    }
+
+    if (dragPitchWheel_) {
+        const float dy = dragLastY_ - lp.y;
+        dragLastY_ = lp.y;
+        dragAccumVal_ = std::clamp(dragAccumVal_ + (dy / 56.0f) * fineScale, -1.0f, 1.0f);
+        snap_.pitchWheel = dragAccumVal_;
+        proc_.uiSetPitchWheel(dragAccumVal_);
+        repaint();
+        return;
+    }
+
+    if (dragModWheel_) {
+        const float dy = dragLastY_ - lp.y;
+        dragLastY_ = lp.y;
+        dragAccumVal_ = std::clamp(dragAccumVal_ + (dy / 96.0f) * fineScale, 0.0f, 1.0f);
+        snap_.modWheel = dragAccumVal_;
+        proc_.uiSetModWheel(dragAccumVal_, true);
+        repaint();
+        return;
+    }
+
+    if (mouseMidiNote_ >= 0) {
+        const int nextNote = hitTestKeybed(lp);
+        if (nextNote != mouseMidiNote_) {
+            proc_.uiNoteOff(mouseMidiNote_);
+            snap_.heldNotes[static_cast<size_t>(mouseMidiNote_)] = false;
+            mouseMidiNote_ = nextNote;
+            if (mouseMidiNote_ >= 0) {
+                proc_.uiNoteOn(mouseMidiNote_, velocityForKeybedY(lp.y));
+                snap_.heldNotes[static_cast<size_t>(mouseMidiNote_)] = true;
             }
-            break;
+            repaint();
         }
-        default: break;
+        return;
+    }
+
+    if (dragJoystick_) {
+        const auto c = joystickRect_.getCentre();
+        const float rad = 36.0f;
+        float nx = (lp.x - c.x) / rad;
+        float ny = (c.y - lp.y) / rad;
+        if (e.mods.isShiftDown()) {
+            nx = snap_.joyX + (nx - snap_.joyX) * 0.25f;
+            ny = snap_.joyY + (ny - snap_.joyY) * 0.25f;
+        }
+        const float l1 = std::abs(nx) + std::abs(ny);
+        if (l1 > 1.0f) {
+            nx /= l1;
+            ny /= l1;
+        }
+        snap_.joyX = std::clamp(nx, -1.0f, 1.0f);
+        snap_.joyY = std::clamp(ny, -1.0f, 1.0f);
+        proc_.uiSetJoystick(snap_.joyX, snap_.joyY, true);
+        repaint();
+        return;
+    }
+
+    if (dragBalance_) {
+        const float dy = dragLastY_ - lp.y;
+        dragLastY_ = lp.y;
+        dragAccumVal_ = std::clamp(dragAccumVal_ + (dy / 80.0f) * fineScale, -1.0f, 1.0f);
+        snap_.stereoBal = dragAccumVal_;
+        proc_.uiSetStereoBalance(dragAccumVal_, true);
+        repaint();
+        return;
+    }
+
+    if (dragMasterVol_) {
+        const float dy = dragLastY_ - lp.y;
+        dragLastY_ = lp.y;
+        dragAccumVal_ = std::clamp(dragAccumVal_ + (dy / 110.0f) * fineScale, 0.0f, 1.0f);
+        snap_.masterVol = dragAccumVal_;
+        proc_.uiSetMasterVolume(dragAccumVal_, true);
+        repaint();
+        return;
+    }
+
+    if (dragDataSlider_) {
+        const float dy = dragLastY_ - lp.y;
+        dragLastY_ = lp.y;
+        dragAccumVal_ = std::clamp(dragAccumVal_ + (dy / 104.0f) * fineScale, 0.0f, 1.0f);
+        snap_.dataSlider = dragAccumVal_;
+        proc_.uiSetDataSlider(dragAccumVal_, true);
+        repaint();
     }
 }
 
 void ProphetVsPanel::mouseUp(const juce::MouseEvent&) {
-    if (dragTarget_ == DragTarget::Joystick) {
-        proc_.uiEndParamGesture("joyX");
-        proc_.uiEndParamGesture("joyY");
-    } else if (dragTarget_ == DragTarget::DataSlider) {
-        proc_.uiEndParamGesture("dataSlider");
-    } else if (dragTarget_ == DragTarget::MasterVol) {
-        proc_.uiEndParamGesture("masterVol");
-    } else if (dragTarget_ == DragTarget::StereoBal) {
-        proc_.uiEndParamGesture("stereoBal");
-    } else if (dragTarget_ == DragTarget::ModWheel) {
-        proc_.uiEndParamGesture("modWheel");
-    } else if (dragTarget_ == DragTarget::PitchWheel) {
-        proc_.uiSetPitchWheel(0.0f);
-    } else if (dragTarget_ == DragTarget::Keyboard && dragLastNote_ >= 0) {
-        proc_.uiNoteOff(dragLastNote_);
-        dragLastNote_ = -1;
-    }
-    dragTarget_ = DragTarget::None;
+    endActiveGestures();
 
-    if (pressedBtnIdx_ >= 0 && pressedBtnIdx_ < static_cast<int>(buttons_.size())) {
-        proc_.uiSetButtonHeld(buttons_[pressedBtnIdx_].id, false);
-        pressedBtnIdx_ = -1;
+    if (dragPitchWheel_) {
+        dragPitchWheel_ = false;
+        snap_.pitchWheel = 0.0f;
+        proc_.uiSetPitchWheel(0.0f);
+        repaint();
+    }
+    dragModWheel_ = false;
+    dragJoystick_ = false;
+    dragBalance_ = false;
+    dragMasterVol_ = false;
+    dragDataSlider_ = false;
+    dragEditorSlot_ = -1;
+    dragMixPt_ = -1;
+
+    if (heldSwitchIdx_ >= 0 && heldSwitchIdx_ < static_cast<int>(switches_.size())) {
+        proc_.uiSetButtonHeld(switches_[static_cast<size_t>(heldSwitchIdx_)].id, false);
+        heldSwitchIdx_ = -1;
+        repaint();
+    }
+    heldPatchStep_ = -1;
+    patchStepHoldTicks_ = 0;
+
+    if (mouseMidiNote_ >= 0) {
+        proc_.uiNoteOff(mouseMidiNote_);
+        snap_.heldNotes[static_cast<size_t>(mouseMidiNote_)] = false;
+        mouseMidiNote_ = -1;
         repaint();
     }
 }
 
 void ProphetVsPanel::mouseDoubleClick(const juce::MouseEvent& e) {
-    auto lp = toLogical(e.position);
-    if (joyRect_.contains(lp)) proc_.uiSetJoystick(0.0f, 0.0f);
-    else if (dataSliderRect_.contains(lp)) proc_.uiSetDataSlider(0.5f);
-    else if (modWheelRect_.expanded(4.0f).contains(lp)) proc_.uiSetModWheel(0.0f);
-    else if (stereoBalRect_.expanded(6.0f).contains(lp)) proc_.uiSetStereoBalance(0.0f);
-    else if (masterVolRect_.expanded(6.0f).contains(lp)) proc_.uiSetMasterVolume(0.92f);
+    if (isMenuTrigger(e))
+        return;
+    const auto lp = toLogical(e.position);
+
+    // Clear any in-flight drag started on the second click before issuing double-click reset.
+    endActiveGestures();
+    dragEditorSlot_ = -1;
+    dragMixPt_ = -1;
+
+    if (editorExpanded_ && lp.y >= ProphetVsEditorDeck::kDeckTopY) {
+        const int slotIdx = editorDeck_.hitTestParam(lp);
+        if (slotIdx >= 0) {
+            const auto& slot = editorDeck_.controlSlots()[static_cast<size_t>(slotIdx)];
+            const auto& s = pvsparams::spec(slot.id);
+            applyDiscreteEditorParam(slot.id, s.defaultVal);
+        }
+        return;
+    }
+
+    if (pitchWheelRect_.expanded(4.0f).contains(lp)) {
+        snap_.pitchWheel = 0.0f;
+        proc_.uiSetPitchWheel(0.0f);
+        repaint();
+        return;
+    }
+    if (modWheelRect_.expanded(4.0f).contains(lp)) {
+        applyContinuousHostParam("modWheel", 0.0f, [this](float v) {
+            snap_.modWheel = v;
+            proc_.uiSetModWheel(v, true);
+        });
+        repaint();
+        return;
+    }
+    if (joystickRect_.contains(lp)) {
+        auto* px = proc_.apvts().getParameter("joyX");
+        auto* py = proc_.apvts().getParameter("joyY");
+        const bool movedX = (px != nullptr && std::abs(px->getValue() - 0.5f) >= 1e-4f);
+        const bool movedY = (py != nullptr && std::abs(py->getValue() - 0.5f) >= 1e-4f);
+        if (movedX || movedY) {
+            if (movedX) px->beginChangeGesture();
+            if (movedY) py->beginChangeGesture();
+            snap_.joyX = 0.0f;
+            snap_.joyY = 0.0f;
+            proc_.uiSetJoystick(0.0f, 0.0f, true);
+            if (movedY) py->endChangeGesture();
+            if (movedX) px->endChangeGesture();
+            repaint();
+        }
+        return;
+    }
+    if (balanceKnobRect_.expanded(4.0f).contains(lp)) {
+        applyContinuousHostParam("stereoBal", 0.0f, [this](float v) {
+            snap_.stereoBal = v;
+            proc_.uiSetStereoBalance(v, true);
+        });
+        repaint();
+        return;
+    }
+    if (masterVolKnobRect_.expanded(4.0f).contains(lp)) {
+        applyContinuousHostParam("masterVol", 0.92f, [this](float v) {
+            snap_.masterVol = v;
+            proc_.uiSetMasterVolume(v, true);
+        });
+        repaint();
+        return;
+    }
+    if (dataSliderRect_.expanded(4.0f).contains(lp)) {
+        applyContinuousHostParam("dataSlider", 0.5f, [this](float v) {
+            snap_.dataSlider = v;
+            proc_.uiSetDataSlider(v, true);
+        });
+        repaint();
+    }
 }
 
 void ProphetVsPanel::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) {
-    if (!scrollWheelEnabled_) return;
-    auto lp = toLogical(e.position);
-    if (dataSliderRect_.contains(lp) || lcdRect_.contains(lp)) {
-        proc_.uiSetDataSlider(std::clamp(snap_.dataSlider + wheel.deltaY * 0.04f, 0.0f, 1.0f));
-    } else if (masterVolRect_.expanded(6.0f).contains(lp)) {
-        proc_.uiSetMasterVolume(std::clamp(snap_.masterVol + wheel.deltaY * 0.05f, 0.0f, 1.0f));
-    } else if (stereoBalRect_.expanded(6.0f).contains(lp)) {
-        proc_.uiSetStereoBalance(std::clamp(snap_.stereoBal + wheel.deltaY * 0.08f, -1.0f, 1.0f));
-    }
-}
+    if (!scrollWheelEnabled_ || wheel.deltaY == 0.0f)
+        return;
+    const auto lp = toLogical(e.position);
+    const bool fine = e.mods.isShiftDown();
 
-bool ProphetVsPanel::keyPressed(const juce::KeyPress& key) {
-    if (!qwertyEnabled_) return false;
-    if (key.getTextCharacter() == 'z' || key.getTextCharacter() == 'Z') {
-        qwertyOctave_ = std::max(1, qwertyOctave_ - 1);
-        repaint();
-        return true;
+    // Patch banner wheel-to-step
+    if (getPatchBannerRect().contains(lp) || getPatchStepRect(false).contains(lp) || getPatchStepRect(true).contains(lp)) {
+        const int cur = proc_.getCurrentProgram();
+        const int next = (wheel.deltaY > 0.0f) ? ((cur + 99) % 100) : ((cur + 1) % 100);
+        proc_.uiSelectProgram(next);
+        refreshSnapshot();
+        if (callbacks_.onPatchOrBankChanged) callbacks_.onPatchOrBankChanged();
+        return;
     }
-    if (key.getTextCharacter() == 'x' || key.getTextCharacter() == 'X') {
-        qwertyOctave_ = std::min(6, qwertyOctave_ + 1);
-        repaint();
-        return true;
-    }
-    return false;
-}
 
-bool ProphetVsPanel::keyStateChanged(bool) {
-    if (!qwertyEnabled_) return false;
-    static constexpr const char* kKeys = "awsedftgyhujkolp;";
-    for (int i = 0; kKeys[i] != '\0'; ++i) {
-        int code = std::toupper(static_cast<unsigned char>(kKeys[i]));
-        bool down = juce::KeyPress::isKeyCurrentlyDown(code);
-        int note = qwertyOctave_ * 12 + i;
-        if (down && !qwertyDown_[code]) {
-            qwertyDown_[code] = true;
-            proc_.uiNoteOn(note, 104);
-        } else if (!down && qwertyDown_[code]) {
-            qwertyDown_[code] = false;
-            proc_.uiNoteOff(note);
+    // Pitch Wheel strictly ignores scroll wheel (spring-return wheel must never latch on scroll).
+    if (pitchWheelRect_.expanded(4.0f).contains(lp))
+        return;
+
+    // Mod Wheel steps +/-0.05 (Shift +/-0.01) with boundary no-op and 1:1 gesture.
+    if (modWheelRect_.expanded(4.0f).contains(lp)) {
+        const float step = fine ? 0.01f : 0.05f;
+        const float next = std::clamp(snap_.modWheel + ((wheel.deltaY > 0.0f) ? step : -step), 0.0f, 1.0f);
+        if (std::abs(next - snap_.modWheel) < 1e-5f)
+            return;
+        applyContinuousHostParam("modWheel", next, [this](float v) {
+            snap_.modWheel = v;
+            proc_.uiSetModWheel(v, true);
+        });
+        repaint();
+        return;
+    }
+
+    if (balanceKnobRect_.expanded(4.0f).contains(lp)) {
+        const float step = fine ? 0.02f : 0.08f;
+        const float next = std::clamp(snap_.stereoBal + ((wheel.deltaY > 0.0f) ? step : -step), -1.0f, 1.0f);
+        if (std::abs(next - snap_.stereoBal) < 1e-5f)
+            return;
+        applyContinuousHostParam("stereoBal", next, [this](float v) {
+            snap_.stereoBal = v;
+            proc_.uiSetStereoBalance(v, true);
+        });
+        repaint();
+        return;
+    }
+
+    if (masterVolKnobRect_.expanded(4.0f).contains(lp)) {
+        const float step = fine ? 0.01f : 0.05f;
+        const float next = std::clamp(snap_.masterVol + ((wheel.deltaY > 0.0f) ? step : -step), 0.0f, 1.0f);
+        if (std::abs(next - snap_.masterVol) < 1e-5f)
+            return;
+        applyContinuousHostParam("masterVol", next, [this](float v) {
+            snap_.masterVol = v;
+            proc_.uiSetMasterVolume(v, true);
+        });
+        repaint();
+        return;
+    }
+
+    if (dataSliderRect_.expanded(4.0f).contains(lp)) {
+        const float step = fine ? 0.01f : 0.04f;
+        const float next = std::clamp(snap_.dataSlider + ((wheel.deltaY > 0.0f) ? step : -step), 0.0f, 1.0f);
+        if (std::abs(next - snap_.dataSlider) < 1e-5f)
+            return;
+        applyContinuousHostParam("dataSlider", next, [this](float v) {
+            snap_.dataSlider = v;
+            proc_.uiSetDataSlider(v, true);
+        });
+        repaint();
+        return;
+    }
+
+    if (editorExpanded_ && lp.y >= ProphetVsEditorDeck::kDeckTopY) {
+        const int slotIdx = editorDeck_.hitTestParam(lp);
+        if (slotIdx >= 0) {
+            const auto& slot = editorDeck_.controlSlots()[static_cast<size_t>(slotIdx)];
+            stepEditorParamByWheel(slot.id, wheel.deltaY, fine);
         }
     }
-    return false;
 }
 
-void ProphetVsPanel::openProgramMenu() {
-    auto names = proc_.getProgramNames();
-    juce::PopupMenu menu;
-    for (int bank = 0; bank < 5; ++bank) {
-        juce::PopupMenu sub;
-        for (int i = 0; i < 20; ++i) {
-            int p = bank * 20 + i;
-            juce::String label = juce::String::formatted("%02d  ", p) + juce::String(names[p]);
-            sub.addItem(p + 1, label, true, p == snap_.currentProgram);
+void ProphetVsPanel::mouseMove(const juce::MouseEvent& e) {
+    const auto lp = toLogical(e.position);
+
+    int nextTop = -1;
+    for (int i = 0; i < kTopActionCount; ++i) {
+        if (getTopActionRect(i).contains(lp)) {
+            nextTop = i;
+            break;
         }
-        menu.addSubMenu(juce::String::formatted("Programs %02d - %02d", bank * 20, bank * 20 + 19), sub);
     }
-    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
-                       [this](int res) {
-                           if (res > 0) proc_.uiSelectProgram(res - 1);
-                       });
+    int nextStep = -1;
+    if (getPatchStepRect(false).contains(lp)) nextStep = 0;
+    if (getPatchStepRect(true).contains(lp))  nextStep = 1;
+
+    const bool nextBank = getBankButtonRect().contains(lp);
+    const bool nextBanner = getPatchBannerRect().contains(lp);
+    const bool nextEdTog = getEditorToggleRect().contains(lp);
+    const bool nextJoy = joystickRect_.contains(lp);
+    const bool nextBal = balanceKnobRect_.expanded(4.0f).contains(lp);
+    const bool nextVol = masterVolKnobRect_.expanded(4.0f).contains(lp);
+    const bool nextData = dataSliderRect_.expanded(4.0f).contains(lp);
+    const bool nextPitch = pitchWheelRect_.expanded(4.0f).contains(lp);
+    const bool nextMod = modWheelRect_.expanded(4.0f).contains(lp);
+    const bool nextCart = cartPortRect_.expanded(4.0f).contains(lp);
+    const int nextSw = (lp.y >= static_cast<float>(kUtilityH) && lp.y < panelFoldY_) ? hitTestSwitch(lp) : -1;
+    const int nextEdSlot = (editorExpanded_ && lp.y >= ProphetVsEditorDeck::kDeckTopY)
+                         ? editorDeck_.hitTestParam(lp) : -1;
+
+    // Gate hover repaints strictly on hover-state transitions.
+    const bool changed = (nextTop != hoverTopAction_) || (nextStep != hoverPatchStep_)
+        || (nextBank != hoverBankBtn_) || (nextBanner != hoverPatchBanner_)
+        || (nextEdTog != hoverEditorToggle_) || (nextJoy != hoverJoystick_)
+        || (nextBal != hoverBalance_) || (nextVol != hoverMasterVol_)
+        || (nextData != hoverDataSlider_) || (nextPitch != hoverPitchWheel_)
+        || (nextMod != hoverModWheel_) || (nextCart != hoverCartPort_)
+        || (nextSw != hoverSwitch_) || (nextEdSlot != hoverEditorSlot_);
+
+    if (!changed)
+        return;
+
+    hoverTopAction_ = nextTop;
+    hoverPatchStep_ = nextStep;
+    hoverBankBtn_ = nextBank;
+    hoverPatchBanner_ = nextBanner;
+    hoverEditorToggle_ = nextEdTog;
+    hoverJoystick_ = nextJoy;
+    hoverBalance_ = nextBal;
+    hoverMasterVol_ = nextVol;
+    hoverDataSlider_ = nextData;
+    hoverPitchWheel_ = nextPitch;
+    hoverModWheel_ = nextMod;
+    hoverCartPort_ = nextCart;
+    hoverSwitch_ = nextSw;
+    hoverEditorSlot_ = nextEdSlot;
+    repaint();
 }
 
-void ProphetVsPanel::openLoadRomDialog() {
-    fileChooser_ = std::make_unique<juce::FileChooser>(
-        "Select Prophet VS v1.2 ROM (.zip or .bin)",
-        juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Downloads"),
-        "*.zip;*.bin;*.BIN;*.rom");
-    fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                              [this](const juce::FileChooser& fc) {
-                                  auto f = fc.getResult();
-                                  if (f.existsAsFile()) {
-                                      juce::String msg;
-                                      proc_.loadRomFile(f, msg);
-                                  }
-                              });
-}
+void ProphetVsPanel::mouseExit(const juce::MouseEvent&) {
+    const bool hadHover = (hoverTopAction_ >= 0) || (hoverPatchStep_ >= 0)
+        || hoverBankBtn_ || hoverPatchBanner_ || hoverEditorToggle_
+        || hoverJoystick_ || hoverBalance_ || hoverMasterVol_ || hoverDataSlider_
+        || hoverPitchWheel_ || hoverModWheel_ || hoverCartPort_
+        || (hoverSwitch_ >= 0) || (hoverEditorSlot_ >= 0);
+    if (!hadHover)
+        return;
 
-void ProphetVsPanel::openLoadSysexDialog() {
-    fileChooser_ = std::make_unique<juce::FileChooser>(
-        "Load Prophet VS SysEx Bank / Patch (.syx)",
-        juce::File::getCurrentWorkingDirectory(),
-        "*.syx;*.SYX");
-    fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                              [this](const juce::FileChooser& fc) {
-                                  auto f = fc.getResult();
-                                  if (f.existsAsFile()) {
-                                      juce::String msg;
-                                      proc_.loadSysexFile(f, msg);
-                                  }
-                              });
-}
-
-void ProphetVsPanel::openExportSysexDialog() {
-    fileChooser_ = std::make_unique<juce::FileChooser>(
-        "Export Current Program as Prophet VS SysEx (.syx)",
-        juce::File::getCurrentWorkingDirectory().getChildFile("prophet_vs_patch.syx"),
-        "*.syx");
-    fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
-                              [this](const juce::FileChooser& fc) {
-                                  auto f = fc.getResult();
-                                  if (f != juce::File()) {
-                                      juce::String msg;
-                                      proc_.exportCurrentProgramSysex(f, msg);
-                                  }
-                              });
+    hoverTopAction_ = -1;
+    hoverPatchStep_ = -1;
+    hoverBankBtn_ = false;
+    hoverPatchBanner_ = false;
+    hoverEditorToggle_ = false;
+    hoverJoystick_ = false;
+    hoverBalance_ = false;
+    hoverMasterVol_ = false;
+    hoverDataSlider_ = false;
+    hoverPitchWheel_ = false;
+    hoverModWheel_ = false;
+    hoverCartPort_ = false;
+    hoverSwitch_ = -1;
+    hoverEditorSlot_ = -1;
+    repaint();
 }
 
 } // namespace pvsui

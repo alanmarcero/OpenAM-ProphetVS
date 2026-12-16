@@ -608,6 +608,7 @@ struct RtSettings
     float vintageDrift = 0.15f;
     float voiceSpread = 0.0f;
     bool authenticDac = true;
+    bool elBacklightKeepAwake = true;
 
     double masterTuneA4Hz = 440.0;
     double masterTuneCents = 0.0;
@@ -688,6 +689,7 @@ struct ExtendedSettings
         xml->setAttribute("vintageDrift", static_cast<double>(rt.vintageDrift));
         xml->setAttribute("voiceSpread", static_cast<double>(rt.voiceSpread));
         xml->setAttribute("authenticDac", rt.authenticDac);
+        xml->setAttribute("elBacklightKeepAwake", rt.elBacklightKeepAwake);
         xml->setAttribute("sclFilePath", sclFilePath);
         xml->setAttribute("kbmFilePath", kbmFilePath);
         xml->setAttribute("tunFilePath", tunFilePath);
@@ -767,6 +769,7 @@ struct ExtendedSettings
         rt.vintageDrift = static_cast<float>(std::clamp(xml->getDoubleAttribute("vintageDrift", rt.vintageDrift), 0.0, 1.0));
         rt.voiceSpread = static_cast<float>(std::clamp(xml->getDoubleAttribute("voiceSpread", rt.voiceSpread), 0.0, 1.0));
         rt.authenticDac = xml->getBoolAttribute("authenticDac", rt.authenticDac);
+        rt.elBacklightKeepAwake = xml->getBoolAttribute("elBacklightKeepAwake", rt.elBacklightKeepAwake);
         sclFilePath = xml->getStringAttribute("sclFilePath", sclFilePath);
         kbmFilePath = xml->getStringAttribute("kbmFilePath", kbmFilePath);
         tunFilePath = xml->getStringAttribute("tunFilePath", tunFilePath);
