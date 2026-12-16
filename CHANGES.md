@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.1
+
+### Fixed
+- Preserve `lockMasterSection` and locked `masterVol` across state restore and `applyPatchStateTree()`, drain pending UI commands before applying state trees, fix WAV overwrite, and fix Linux standalone config path.
+
 ## 2.0.0
 
 ### Picture-Esque 1986 Sequential Circuits Prophet VS Hardware Redesign
