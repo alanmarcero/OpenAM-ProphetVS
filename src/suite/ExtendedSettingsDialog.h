@@ -491,6 +491,8 @@ private:
                   [this](bool v) { settings_.hoverBarEnabled = v; emitChange(); });
         addToggle("Show On-Screen Keyboard", settings_.keyboardVisible,
                   [this](bool v) { settings_.keyboardVisible = v; emitChange(); });
+        addToggle("Keep EL LCD Backlight Awake (uncheck for 268s auto-dim)", settings_.rt.elBacklightKeepAwake,
+                  [this](bool v) { settings_.rt.elBacklightKeepAwake = v; emitChange(); });
 
         auto *thLbl = new juce::Label({}, "UI Chrome Theme:");
         thLbl->setBounds(12, y, 140, 22);

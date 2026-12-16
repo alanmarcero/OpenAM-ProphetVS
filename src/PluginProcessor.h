@@ -1,6 +1,9 @@
 #pragma once
+
 #include "../dsp/ProphetVsEngine.h"
 #include "../emu/ProphetVsBoard.h"
+#include "../sysex/ProphetVsSysex.h"
+#include "ProphetVsParams.h"
 #include "suite/AbSlots.h"
 #include "suite/ExtendedSettings.h"
 #include "suite/ExtendedSettingsDialog.h"
@@ -23,6 +26,17 @@
 
 class OpenAmProphetVsProcessor : public juce::AudioProcessor, private juce::Timer {
 public:
+    struct BundledBankDescriptor {
+        const char* id;
+        const char* displayName;
+        const void* patchSyx;
+        size_t patchSyxSize;
+        const void* waveSyx;
+        size_t waveSyxSize;
+        bool isCuratedBuiltIn;
+        bool waveBankOnly;
+    };
+
     struct UiSnapshot {
         bool romLoaded = false;
         char romStatus[96]{};
@@ -31,8 +45,10 @@ public:
         char programName[24]{};
         int segLeft = 0;
         int segRight = 0;
+        int activeBankIdx = 0;
+        int activeCartBankIdx = 1;
 
-        // Raw 16x2 HD44780 LCD DDRAM + CGRAM + cursor
+        // Raw 16x2 HD44780 LCD DDRAM + CGRAM + cursor + EL backlight ($E400 bit 11).
         std::array<uint8_t, 16> lcdLine0{};
         std::array<uint8_t, 16> lcdLine1{};
         std::array<uint8_t, 64> lcdCgram{};
@@ -41,8 +57,9 @@ public:
         bool lcdCursorOn = false;
         int lcdCursorRow = 0;
         int lcdCursorCol = -1;
+        bool lcdBacklightOn = true;
 
-        // All 10 front-panel switch LEDs + MIDI LED
+        // All 10 round 3mm ruby-red front-panel switch LEDs ($E500 bits 0..9).
         bool ledSplit = false;
         bool ledDouble = false;
         bool ledWrite = false;
@@ -53,9 +70,8 @@ public:
         bool ledArpOn = false;
         bool ledCompare = false;
         bool ledWaveform = false;
-        bool ledMidi = false;
 
-        // Live hardware controls
+        // Live performance & faceplate analog controls.
         float joyX = 0.0f;
         float joyY = 0.0f;
         float pitchWheel = 0.0f;
@@ -66,7 +82,11 @@ public:
         float pressure = 0.0f;
         bool authenticDac = true;
 
-        // Live Edit Buffer synthesis parameters ($C000..$C073) for vector & waveform telemetry
+        // Complete 116-byte edit buffer ($C000..$C073) & decoded 143 parameter values.
+        std::array<uint8_t, pvsparams::kEditBufferBytes> editRam{};
+        std::array<int, pvsparams::kParamCount> paramValues{};
+
+        // Convenience telemetry readouts & 4 corner 128-sample waveforms (-1..+1).
         std::array<int, 4> oscWave{ 33, 48, 64, 82 };
         std::array<int, 4> oscCoarse{};
         std::array<int, 4> oscFine{};
@@ -79,14 +99,12 @@ public:
         int chorusDepth = 48;
         int unisonDetune = 0;
         int glideAmount = 0;
-        int kbMode = 0; // 0=Single, 1=Split, 2=Double
-        // Mix envelope 5 points (normalized -1..+1)
+        int kbMode = 0;
         std::array<float, 5> mixEnvX{};
         std::array<float, 5> mixEnvY{};
-        // 4 corner 128-sample waveforms (-1..+1)
         std::array<std::array<float, 128>, 4> cornerWaves{};
 
-        // Live 8-voice DAC + audio telemetry
+        // Live 8-voice DAC + audio telemetry.
         std::array<float, 8> voiceLevel{};
         std::array<float, 8> voiceCutoff{};
         std::array<float, 8> voicePan{};
@@ -103,7 +121,14 @@ public:
         float cpuLoadPct = 0.0f;
         std::array<float, 256> scope{};
         int scopePos = 0;
+
+        int getParamValue(pvsparams::ParamId id) const noexcept {
+            const size_t idx = std::min(static_cast<size_t>(id), pvsparams::kParamCount - 1u);
+            return paramValues[idx];
+        }
     };
+
+    static const std::vector<BundledBankDescriptor>& bundledBanks();
 
     OpenAmProphetVsProcessor();
     ~OpenAmProphetVsProcessor() override;
@@ -131,7 +156,7 @@ public:
     void getStateInformation(juce::MemoryBlock& destData) override;
     void setStateInformation(const void* data, int sizeInBytes) override;
 
-    // Lock-free UI Actions (safe from message thread without blocking audio)
+    // Lock-free UI actions (safe from message thread without blocking audio).
     void uiTapButton(pvs::ButtonId btn, int holdMs = 35);
     void uiSetButtonHeld(pvs::ButtonId btn, bool held);
     void uiPressCombo(pvs::ButtonId mod, pvs::ButtonId key);
@@ -147,17 +172,22 @@ public:
     void uiNoteOn(int midiNote, int velocity = 100);
     void uiNoteOff(int midiNote);
     void uiSelectProgram(int prog0to99);
+    void uiSetCartridgeActive(bool cart);
     void uiPanicAllNotesOff();
     void uiSetMixEnvPoint(int ptIdx, float nx, float ny);
     void uiSetOscWave(int oscIdx, int waveNum);
+    void uiSetSynthParam(pvsparams::ParamId id, int rawVal, bool notifyHost = true);
     void uiBeginParamGesture(const juce::String& id);
     void uiEndParamGesture(const juce::String& id);
 
-    // ROM / SysEx / Cartridge / NVRAM file I/O
+    // Pre-bundled banks, ROM, SysEx (.syx / .mid / .zip), Cartridge & NVRAM file I/O.
+    bool loadBundledBank(int bankIndex, bool toCartridge);
     bool autoDiscoverAndLoadRom();
     bool loadRomFile(const juce::File& file, juce::String& statusOut);
     bool loadSysexFile(const juce::File& file, juce::String& statusOut);
     bool exportCurrentProgramSysex(const juce::File& file, juce::String& statusOut);
+    bool exportProgramBankSysex(const juce::File& file, juce::String& statusOut);
+    bool exportWaveBankSysex(const juce::File& file, juce::String& statusOut);
     bool exportNvramBackup(const juce::File& file);
     bool importNvramBackup(const juce::File& file);
     bool loadCartridgeFile(const juce::File& file);
@@ -165,7 +195,7 @@ public:
     std::vector<std::string> getProgramNames();
     suite::HardwareRomInfo buildHardwareRomInfo() const;
 
-    // Shared Suite API
+    // Shared Suite API & editor persistence.
     UiSnapshot getUiSnapshot();
     juce::AudioProcessorValueTreeState& apvts() { return apvts_; }
     MidiCcMapping& midiCc() { return midiCc_; }
@@ -197,13 +227,23 @@ public:
     int abActiveSlot() const noexcept { return abSlots_.activeSlot(); }
     bool isPatchDirty() const noexcept { return patchDirty_.load(std::memory_order_relaxed); }
 
-    juce::File renderPreviewWav();
+    bool isEditorExpanded() const noexcept { return editorExpanded_.load(std::memory_order_relaxed); }
+    void setEditorExpanded(bool expanded) noexcept { editorExpanded_.store(expanded, std::memory_order_relaxed); }
     int savedEditorWidth() const noexcept { return savedEditorW_.load(std::memory_order_relaxed); }
     int savedEditorHeight() const noexcept { return savedEditorH_.load(std::memory_order_relaxed); }
     void setSavedEditorSize(int w, int h) noexcept {
         savedEditorW_.store(w, std::memory_order_relaxed);
         savedEditorH_.store(h, std::memory_order_relaxed);
     }
+
+    // Test seams (read-only telemetry & temp storage isolation for headless tests).
+    void setStorageRootForTesting(const juce::File& tempDir);
+    int lastNoteVelocityForTesting() const noexcept { return lastUiNoteVel_.load(std::memory_order_relaxed); }
+    bool isButtonHeldForTesting(pvs::ButtonId btn) const;
+    int adcPitchCallsForTesting() const noexcept { return adcPitchWriteCount_.load(std::memory_order_relaxed); }
+    int adcModCallsForTesting() const noexcept { return adcModWriteCount_.load(std::memory_order_relaxed); }
+
+    juce::File renderPreviewWav();
 
 private:
     struct UiCmd {
@@ -223,9 +263,11 @@ private:
             NoteOn,
             NoteOff,
             SelectProgram,
+            SetCartMode,
             Panic,
             SetMixEnvPoint,
-            SetOscWave
+            SetOscWave,
+            SetSynthParam
         };
         Type type = Type::Panic;
         int i1 = 0;
@@ -235,12 +277,19 @@ private:
     };
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+    void seedDefaultPreBundledBanksLocked();
+    void sendBootEnableMidiParamsLocked();
     bool tryLoadRomFromDirectory(const juce::File& dir);
     void timerCallback() override;
     void enqueueCmd(const UiCmd& cmd) noexcept;
     void drainUiCommandsLocked();
+    void applySynthParamLocked(pvsparams::ParamId id, int rawVal);
     void syncApvtsToBoardLocked();
     void syncBoardEditBufferToApvtsLocked();
+    std::vector<std::pair<pvsparams::ParamId, int>> captureLockedSynthParamsLocked() const;
+    void restoreLockedSynthParamsLocked(const std::vector<std::pair<pvsparams::ParamId, int>>& saved);
+    void handleNoRomButtonTapLocked(pvs::ButtonId btn);
+    void handleNoRomComboLocked(pvs::ButtonId mod, pvs::ButtonId key);
     void updateSnapshotLocked();
     void emitMidiClockIfNeededLocked(int numSamples, double bpm, bool playing);
     juce::ValueTree capturePatchStateTree();
@@ -260,7 +309,8 @@ private:
     mutable suite::TripleBuffer<suite::RtSettings> rtSettings_;
     suite::MtsEspClient mtsEsp_;
     suite::SafetyLimiter safetyLimiter_;
-    suite::MidiOutFramer<> midiOutFramer_;
+    // Prophet VS bank (16,405 B) and wave (12,293 B) dumps require > 8192 B capacity.
+    suite::MidiOutFramer<32768> midiOutFramer_;
     suite::PatchBankManager patchManager_{ "OpenAM-ProphetVS" };
     juce::File userBanksRoot_;
     juce::ValueTree lastSavedTree_;
@@ -271,7 +321,11 @@ private:
     std::string loadedRomSha256_;
     uint32_t loadedRomCrc32_ = 0;
 
-    // Cached control values for UI & DAW sync
+    // Active pre-bundled bank indices (0 = SCI Factory Set 1, 1 = SCI Factory ROM Cart Set 2).
+    int activeBankIdx_ = 0;
+    int activeCartBankIdx_ = 1;
+
+    // Cached control values for UI & DAW sync.
     float joyX_ = 0.0f;
     float joyY_ = 0.0f;
     float pitchWheel_ = 0.0f;
@@ -282,7 +336,7 @@ private:
     float pressure_ = 0.0f;
     bool authenticDac_ = true;
 
-    // Last APVTS values to detect DAW automation changes
+    // Track last APVTS values to detect DAW automation deltas without clobbering.
     float lastApvtsJoyX_ = 0.0f;
     float lastApvtsJoyY_ = 0.0f;
     float lastApvtsMod_ = 0.0f;
@@ -290,28 +344,25 @@ private:
     float lastApvtsVol_ = 0.92f;
     float lastApvtsBal_ = 0.0f;
     bool lastApvtsDac_ = true;
-    std::array<int, 4> lastApvtsOscWave_{ 33, 48, 64, 82 };
-    int lastApvtsCutoff_ = 68;
-    int lastApvtsRes_ = 26;
-    int lastApvtsFEnv_ = 42;
-    int lastApvtsLfo1_ = 46;
-    int lastApvtsLfo2_ = 32;
-    int lastApvtsChorusRate_ = 26;
-    int lastApvtsChorusDepth_ = 48;
-    int lastApvtsGlide_ = 0;
-    int lastApvtsUnison_ = 0;
+    std::array<int, pvsparams::kParamCount> lastApvtsSynthVal_{};
+    std::array<const std::atomic<float>*, pvsparams::kParamCount> synthRawPtrs_{};
 
     double sampleRate_ = 48000.0;
     bool hostWasPlaying_ = false;
     double midiClockPhase_ = 0.0;
     float lastCpuPct_ = 0.0f;
+    int noRomDigitPrefix_ = -1;
     std::atomic<int> currentProgramAtomic_{ 0 };
     std::atomic<bool> patchDirty_{ false };
+    std::atomic<bool> editorExpanded_{ false };
     std::atomic<int> savedEditorW_{ 0 };
     std::atomic<int> savedEditorH_{ 0 };
+    std::atomic<int> lastUiNoteVel_{ 0 };
+    std::atomic<int> adcPitchWriteCount_{ 0 };
+    std::atomic<int> adcModWriteCount_{ 0 };
     std::array<bool, 128> heldNotes_{};
 
-    suite::SpscRing<UiCmd, 256> uiCmdFifo_;
+    suite::SpscRing<UiCmd, 512> uiCmdFifo_;
     mutable suite::TripleBuffer<UiSnapshot> snapshotBuf_;
     suite::LastSessionState lastSession_{ *this, "OpenAM-ProphetVS" };
 

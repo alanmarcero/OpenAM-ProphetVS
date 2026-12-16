@@ -1,24 +1,103 @@
 #pragma once
-#include "../PluginProcessor.h"
-#include <juce_gui_basics/juce_gui_basics.h>
+
+#include "PluginProcessor.h"
+#include "ProphetVsEditorDeck.h"
+#include "ProphetVsLook.h"
+#include <juce_gui_extra/juce_gui_extra.h>
 #include <array>
+#include <functional>
 #include <memory>
 #include <vector>
 
 namespace pvsui {
 
-class ProphetVsPanel : public juce::Component,
-                       private juce::Timer {
+// Picture-esque 1986 Sequential Circuits Prophet VS 61-key hardware clone,
+// authentic U-notched Pitch/Mod wheels, 3-tier optical bloom, slim studio utility bar,
+// and collapsible 143-parameter Prophet VS Editor Deck.
+class ProphetVsPanel : public juce::Component, private juce::Timer {
 public:
-    static constexpr int kLogicalW = 1360;
-    static constexpr int kLogicalH = 720;
+    static constexpr int kLogicalW   = 1440;
+    static constexpr int kUtilityH   = 34;
+    static constexpr int kCompactH   = 688;
+    static constexpr int kExpandedH  = 1244;
+    static constexpr int kLogicalH   = kExpandedH;
+    static constexpr int kSwitchCount = 51;
+
+    enum class CapStyle : uint8_t {
+        Black,
+        Teal,
+        Vermilion
+    };
+
+    struct SwitchSpec {
+        pvs::ButtonId id = pvs::ButtonId::Enter;
+        CapStyle cap = CapStyle::Black;
+        bool hasLed = false;
+        const char* label = "";
+        const char* bracket = "";
+        juce::Rectangle<float> rect;
+    };
+
+    struct Callbacks {
+        std::function<void(bool)> onEditorExpandedChanged;
+        std::function<void()> onOpenPatchBrowser;
+        std::function<void()> onOpenSettings;
+        std::function<void()> onToggleVectorOverlay;
+        std::function<void()> onPatchOrBankChanged;
+    };
 
     explicit ProphetVsPanel(OpenAmProphetVsProcessor& proc);
     ~ProphetVsPanel() override;
 
-    void paint(juce::Graphics& g) override;
-    void resized() override {}
+    void setCallbacks(Callbacks cb) { callbacks_ = std::move(cb); }
 
+    void refreshSnapshot();
+    void setSnapshotOverride(const OpenAmProphetVsProcessor::UiSnapshot& snap);
+    void setDeterministicRenderMode(bool deterministic) noexcept;
+    void setQwertyEnabled(bool enabled) noexcept { qwertyEnabled_ = enabled; }
+    void setScrollWheelEnabled(bool enabled) noexcept { scrollWheelEnabled_ = enabled; }
+
+    bool isEditorExpanded() const noexcept { return editorExpanded_; }
+    void setEditorExpanded(bool expanded);
+    int currentLogicalH() const noexcept { return editorExpanded_ ? kExpandedH : kCompactH; }
+
+    // Releases pitch wheel, onscreen/QWERTY notes, active button holds, and automation gestures.
+    void releaseAllPerformanceInputs();
+
+    // Testable 25-key 1:1 QWERTY scanner (C3..C5, MIDI 48..72; comma intentionally omitted).
+    void syncQwertyKeys(const std::function<bool(int)>& isKeyDownFn, juce::ModifierKeys mods);
+
+    // Geometry & test inspection hooks.
+    const ProphetVsEditorDeck& editorDeck() const noexcept { return editorDeck_; }
+    const std::vector<SwitchSpec>& switchSpecs() const noexcept { return switches_; }
+    juce::Rectangle<float> getSwitchRect(pvs::ButtonId id) const noexcept;
+    juce::Rectangle<float> getEditorToggleRect() const noexcept;
+    juce::Rectangle<float> getBankButtonRect() const noexcept;
+    juce::Rectangle<float> getPatchBannerRect() const noexcept;
+    juce::Rectangle<float> getPatchStepRect(bool next) const noexcept;
+    juce::Rectangle<float> getTopActionRect(int idx) const noexcept;
+    juce::Rectangle<float> getJoystickRect() const noexcept { return joystickRect_; }
+    juce::Rectangle<float> getBalanceKnobRect() const noexcept { return balanceKnobRect_; }
+    juce::Rectangle<float> getMasterVolKnobRect() const noexcept { return masterVolKnobRect_; }
+    juce::Rectangle<float> getDataSliderRect() const noexcept { return dataSliderRect_; }
+    juce::Rectangle<float> getLcdRect() const noexcept { return lcdRect_; }
+    juce::Rectangle<float> getSeg7Rect() const noexcept { return seg7Rect_; }
+    juce::Rectangle<float> getCartPortRect() const noexcept { return cartPortRect_; }
+    juce::Rectangle<float> getRoutingMatrixRect() const noexcept { return routingMatrixRect_; }
+    juce::Rectangle<float> getPitchWheelRect() const noexcept { return pitchWheelRect_; }
+    juce::Rectangle<float> getModWheelRect() const noexcept { return modWheelRect_; }
+    juce::Rectangle<float> getKeybedRect() const noexcept { return keybedRect_; }
+    juce::Point<float> toLogical(juce::Point<float> p) const noexcept;
+    juce::Rectangle<int> logicalToScreenRect(juce::Rectangle<float> lr) const;
+
+    void openParamContextMenuForTesting(const juce::String& paramId, juce::Rectangle<float> anchorLogical);
+    int openMenuCountForTesting() const noexcept { return openMenuCount_; }
+    int paintCountForTesting() const noexcept { return paintCount_; }
+    void resetPaintCountForTesting() noexcept { paintCount_ = 0; }
+    bool isQwertyNoteHeldForTesting(int midiNote) const noexcept;
+
+    void paint(juce::Graphics& g) override;
+    void focusLost(FocusChangeType cause) override;
     void mouseDown(const juce::MouseEvent& e) override;
     void mouseDrag(const juce::MouseEvent& e) override;
     void mouseUp(const juce::MouseEvent& e) override;
@@ -26,132 +105,155 @@ public:
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
     void mouseMove(const juce::MouseEvent& e) override;
     void mouseExit(const juce::MouseEvent& e) override;
-    bool keyStateChanged(bool isKeyDown) override;
-    bool keyPressed(const juce::KeyPress& key) override;
-
-    void refreshSnapshot();
-    void setQwertyEnabled(bool enabled) noexcept {
-        qwertyEnabled_ = enabled;
-        setWantsKeyboardFocus(enabled);
-    }
-    void setScrollWheelEnabled(bool enabled) noexcept { scrollWheelEnabled_ = enabled; }
-    void setInjectedSnapshot(const OpenAmProphetVsProcessor::UiSnapshot& snap) {
-        injectedSnapshot_ = true;
-        snap_ = snap;
-        repaint();
-    }
-
-    std::function<void(const juce::String&, const juce::String&, int, bool, bool, const juce::String&)> onHoverInfo;
-    std::function<void()> onOpenVectorEditor;
 
 private:
-    struct ModuleFrame {
+    struct GroupHeader {
+        const char* title = "";
         juce::Rectangle<float> rect;
-        juce::String title;
-        juce::Colour accent;
     };
 
-    struct ButtonBox {
-        juce::Rectangle<float> rect;
-        juce::String label;
-        pvs::ButtonId id;
-        int ledIdx = -1; // -1 = none, 0..9 = hardware LED index
-        int style = 0;   // 0=standard, 1=filter/amber, 2=numpad, 3=store(crimson), 4=enter(cyan)
-    };
-
-    enum class DragTarget {
-        None,
-        Joystick,
-        DataSlider,
-        MasterVol,
-        StereoBal,
-        PitchWheel,
-        ModWheel,
-        Keyboard
-    };
+    static bool isMenuTrigger(const juce::MouseEvent& e) noexcept {
+        return e.mods.isPopupMenu() || e.mods.isAltDown();
+    }
 
     void timerCallback() override;
-    void loadFonts();
-    void buildLayout();
-    juce::Point<float> toLogical(juce::Point<float> p) const;
-    int hitKeyNote(juce::Point<float> lp) const;
+    void buildFaceplateGeometry();
+    void ensureStaticCache(float physicalScale) const;
 
-    // Modular luxury hardware renderers
-    void paintWoodCheeks(juce::Graphics& g) const;
-    void paintChassis(juce::Graphics& g) const;
-    void paintTopBar(juce::Graphics& g) const;
-    void paintVectorStage(juce::Graphics& g) const;
-    void paintDataFaderAndKnobs(juce::Graphics& g) const;
-    void paintDisplayBridge(juce::Graphics& g) const;
-    void paintModulesAndButtons(juce::Graphics& g) const;
-    void paintWheelsAndKeyboard(juce::Graphics& g) const;
+    // Static baked faceplate renderers
+    void paintStaticFaceplate(juce::Graphics& g) const;
+    void drawRearJackSilkscreen(juce::Graphics& g) const;
+    void drawProphetEmblem(juce::Graphics& g) const;
+    void drawEnvelopeSchematic(juce::Graphics& g) const;
+    void drawRoutingMatrixStatic(juce::Graphics& g) const;
+    void drawJoystickArrows(juce::Graphics& g) const;
+    void drawDataEntryTicks(juce::Graphics& g) const;
 
-    void openProgramMenu();
-    void openLoadRomDialog();
-    void openLoadSysexDialog();
-    void openExportSysexDialog();
+    // Dynamic renderers
+    void drawUtilityBar(juce::Graphics& g) const;
+    void drawLcdDisplay(juce::Graphics& g) const;
+    void draw7SegProgramDisplay(juce::Graphics& g) const;
+    void drawSlanted7SegDigit(juce::Graphics& g, juce::Rectangle<float> r, uint8_t mask) const;
+    void drawOmronSwitches(juce::Graphics& g) const;
+    void drawVectorJoystick(juce::Graphics& g) const;
+    void drawDataEntryPaddle(juce::Graphics& g) const;
+    void drawCartridgePortDynamic(juce::Graphics& g) const;
+    void drawRoutingMatrixActiveDots(juce::Graphics& g) const;
+    void drawWheelBay(juce::Graphics& g) const;
+    void drawProphetWheel(juce::Graphics& g, juce::Rectangle<float> slotRect,
+                          float norm01, bool centerOrigin, bool hovered, bool dragging) const;
+    void drawKeybed(juce::Graphics& g) const;
 
+    // Hit testing & parameter helpers
+    int hitTestSwitch(juce::Point<float> lp) const noexcept;
+    int hitTestKeybed(juce::Point<float> lp) const noexcept;
+    int velocityForKeybedY(float ly) const noexcept;
+    bool ledStateForSwitch(pvs::ButtonId id) const noexcept;
+    void handleFaceplateButtonPress(const SwitchSpec& sw, bool shiftHeld);
+
+    // 1:1 Host automation gesture management
+    void beginActiveGesture(juce::RangedAudioParameter* primary,
+                            juce::RangedAudioParameter* secondary = nullptr);
+    void endActiveGestures();
+    void applyEditorParam(pvsparams::ParamId id, int rawVal);
+    void applyDiscreteEditorParam(pvsparams::ParamId id, int rawVal);
+    void stepEditorParamByWheel(pvsparams::ParamId id, float deltaY, bool fine);
+    void applyContinuousHostParam(const juce::String& apvtsId, float rawVal,
+                                  const std::function<void(float)>& applyFn);
+    void openUnifiedParamMenu(const std::vector<juce::String>& paramIds,
+                              juce::Rectangle<float> anchorLogical);
+    void openBankMenu();
+    void openSaveSysexMenu();
+    void openCartridgeMenu();
+    void openRomChooser();
+    void openSysexImportChooser();
+    void openSysexSaveChooser(int mode);
+    void openCartridgeImportChooser();
+    void openCartridgeExportChooser();
+
+    FontStoreGuard fontGuard_;
+    ProphetVsPopupLookAndFeel popupLaf_;
     OpenAmProphetVsProcessor& proc_;
     OpenAmProphetVsProcessor::UiSnapshot snap_;
-    std::unique_ptr<juce::FileChooser> fileChooser_;
+    ProphetVsEditorDeck editorDeck_;
+    Callbacks callbacks_;
 
-    // Bundled SIL OFL typography
-    juce::Typeface::Ptr tfMichroma_;
-    juce::Typeface::Ptr tfArchivo_;
-    juce::Typeface::Ptr tfArchivoSemi_;
-    juce::Typeface::Ptr tfJost_;
-    juce::Typeface::Ptr tfJostSemi_;
-    juce::Typeface::Ptr tfMono_;
+    // Baked static faceplate cache (keyed strictly by physical pixel scale).
+    mutable juce::Image steelTile_;
+    mutable juce::Image staticBg_;
+    mutable float staticBgScale_ = 0.0f;
 
-    std::vector<ModuleFrame> modules_;
-    std::vector<ButtonBox> buttons_;
-
-    // Regions
-    juce::Rectangle<float> topBarRect_;
-    juce::Rectangle<float> bridgeRect_;
+    // Faceplate geometry mapped directly from 1986 61-key photo measurements.
+    juce::Rectangle<float> chassisRect_;
+    float panelFoldY_ = 428.0f;
+    juce::Rectangle<float> upperBlueBar_;
+    juce::Rectangle<float> lowerBlueBar_;
     juce::Rectangle<float> lcdRect_;
-    juce::Rectangle<float> segRect_;
-    juce::Rectangle<float> scopeRect_;
-    juce::Rectangle<float> voiceBarRect_;
-    juce::Rectangle<float> vectorPanelRect_;
-    juce::Rectangle<float> joyRect_;
-    std::array<juce::Rectangle<float>, 4> waveTileRects_;
-    juce::Rectangle<float> filterStripRect_;
+    juce::Rectangle<float> seg7Rect_;
+    juce::Rectangle<float> joystickRect_;
+    juce::Rectangle<float> balanceKnobRect_;
+    juce::Rectangle<float> masterVolKnobRect_;
     juce::Rectangle<float> dataSliderRect_;
-    juce::Rectangle<float> masterVolRect_;
-    juce::Rectangle<float> stereoBalRect_;
-    juce::Rectangle<float> wheelBayRect_;
+    juce::Rectangle<float> envSchematicRect_;
+    juce::Rectangle<float> cartPortRect_;
+    juce::Rectangle<float> routingMatrixRect_;
+    juce::Rectangle<float> leftCheekRect_;
+    juce::Rectangle<float> rightCheekRect_;
     juce::Rectangle<float> pitchWheelRect_;
     juce::Rectangle<float> modWheelRect_;
-    juce::Rectangle<float> keyboardRect_;
-    juce::Rectangle<float> meterRect_;
+    juce::Rectangle<float> keybedRect_;
+    std::vector<GroupHeader> groupHeaders_;
+    std::vector<SwitchSpec> switches_;
 
-    // Top bar & macro interactive rects
-    juce::Rectangle<float> btnProgPrev_;
-    juce::Rectangle<float> btnProgMenu_;
-    juce::Rectangle<float> btnProgNext_;
-    juce::Rectangle<float> btnLoadRom_;
-    juce::Rectangle<float> btnLoadSyx_;
-    juce::Rectangle<float> btnSaveSyx_;
-    juce::Rectangle<float> btnDacMode_;
-    juce::Rectangle<float> btnInitPatch_;
-    juce::Rectangle<float> btnPanic_;
-    juce::Rectangle<float> btnMacroRand_;
-    juce::Rectangle<float> btnMacroBasicMix_;
-    juce::Rectangle<float> btnMacroSustain_;
-
-    DragTarget dragTarget_ = DragTarget::None;
-    int dragLastNote_ = -1;
-    int pressedBtnIdx_ = -1;
-    int hoveredBtnIdx_ = -1;
-    bool sustainLatched_ = false;
-    float dragStartVal_ = 0.0f;
-    float dragStartY_ = 0.0f;
-    std::array<bool, 256> qwertyDown_{};
-    int qwertyOctave_ = 4;
-    bool qwertyEnabled_ = false;
+    // Interactive state
+    bool editorExpanded_ = false;
+    bool deterministicRender_ = false;
+    bool qwertyEnabled_ = true;
     bool scrollWheelEnabled_ = true;
-    bool injectedSnapshot_ = false;
+    bool snapshotOverrideActive_ = false;
+
+    int dragEditorSlot_ = -1;
+    int dragMixPt_ = -1;
+    bool dragJoystick_ = false;
+    bool dragBalance_ = false;
+    bool dragMasterVol_ = false;
+    bool dragDataSlider_ = false;
+    bool dragPitchWheel_ = false;
+    bool dragModWheel_ = false;
+    float dragLastY_ = 0.0f;
+    float dragAccumVal_ = 0.0f;
+    juce::RangedAudioParameter* activeGestureParam1_ = nullptr;
+    juce::RangedAudioParameter* activeGestureParam2_ = nullptr;
+
+    int heldSwitchIdx_ = -1;
+    int heldPatchStep_ = -1; // 0 = prev, 1 = next
+    int patchStepHoldTicks_ = 0;
+    int mouseMidiNote_ = -1;
+    std::array<bool, 25> qwertyHeld_{};
+
+    // Hover state (repaints strictly gated on hover transitions)
+    int hoverSwitch_ = -1;
+    int hoverTopAction_ = -1;
+    int hoverPatchStep_ = -1;
+    bool hoverBankBtn_ = false;
+    bool hoverPatchBanner_ = false;
+    bool hoverEditorToggle_ = false;
+    bool hoverJoystick_ = false;
+    bool hoverBalance_ = false;
+    bool hoverMasterVol_ = false;
+    bool hoverDataSlider_ = false;
+    bool hoverPitchWheel_ = false;
+    bool hoverModWheel_ = false;
+    bool hoverCartPort_ = false;
+    int hoverEditorSlot_ = -1;
+
+    uint64_t lastVisualHash_ = 0;
+    int openMenuCount_ = 0;
+    bool isDestroying_ = false;
+    mutable int paintCount_ = 0;
+    std::unique_ptr<juce::FileChooser> fileChooser_;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ProphetVsPanel)
 };
 
 } // namespace pvsui

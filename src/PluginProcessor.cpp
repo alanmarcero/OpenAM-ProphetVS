@@ -1,5 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "PvsPresetData.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -20,22 +22,117 @@ bool isLowRomName(const juce::String& nameLower) {
 
 template <size_t N>
 void copyStr(char (&dst)[N], const std::string& src) noexcept {
-    const size_t n = std::min(src.size(), N - 1);
+    const size_t n = std::min(src.size(), N - 1u);
     std::memcpy(dst, src.data(), n);
     dst[n] = '\0';
 }
 
 void setParamSilently(juce::AudioProcessorValueTreeState& apvts, const char* id, float plainVal) {
-    if (auto* p = apvts.getParameter(id))
-        p->setValueNotifyingHost(p->convertTo0to1(plainVal));
+    auto* p = apvts.getParameter(id);
+    if (p == nullptr)
+        return;
+    const float nextNorm = p->convertTo0to1(plainVal);
+    if (std::abs(p->getValue() - nextNorm) > 1e-5f)
+        p->setValueNotifyingHost(nextNorm);
+}
+
+void copyAsciiToLcd(std::array<uint8_t, 16>& line, const std::string& txt) noexcept {
+    line.fill(static_cast<uint8_t>(' '));
+    const size_t n = std::min(txt.size(), size_t(16));
+    for (size_t i = 0; i < n; ++i)
+        line[i] = static_cast<uint8_t>(txt[i]);
+}
+
+void sortFilesNaturally(juce::Array<juce::File>& files) {
+    std::sort(files.begin(), files.end(), [](const juce::File& a, const juce::File& b) {
+        return a.getFileName().compareNatural(b.getFileName()) < 0;
+    });
 }
 
 } // namespace
+
+const std::vector<OpenAmProphetVsProcessor::BundledBankDescriptor>& OpenAmProphetVsProcessor::bundledBanks() {
+    static const std::vector<BundledBankDescriptor> kBanks = {
+        {
+            "sci_factory_set1", "SCI Factory Set 1 (Internal)",
+            pvspresets::sci_factory_set1_patches_syx, size_t(pvspresets::sci_factory_set1_patches_syxSize),
+            pvspresets::sci_factory_set1_waves_syx, size_t(pvspresets::sci_factory_set1_waves_syxSize),
+            false, false
+        },
+        {
+            "sci_factory_rom_cart", "SCI Factory ROM Cart (Set 2)",
+            pvspresets::sci_factory_rom_cart_patches_syx, size_t(pvspresets::sci_factory_rom_cart_patches_syxSize),
+            pvspresets::sci_factory_rom_cart_waves_syx, size_t(pvspresets::sci_factory_rom_cart_waves_syxSize),
+            false, false
+        },
+        {
+            "sci_factory_cart1", "SCI Factory Cart #1",
+            pvspresets::sci_factory_cart1_patches_syx, size_t(pvspresets::sci_factory_cart1_patches_syxSize),
+            nullptr, 0u,
+            false, false
+        },
+        {
+            "sci_midi_set5", "Sequential MIDI Set #5",
+            pvspresets::sci_midi_set5_patches_syx, size_t(pvspresets::sci_midi_set5_patches_syxSize),
+            pvspresets::sci_midi_set3_5_waves_syx, size_t(pvspresets::sci_midi_set3_5_waves_syxSize),
+            false, false
+        },
+        {
+            "sci_midi_set3", "Sequential MIDI Set #3",
+            pvspresets::sci_midi_set3_patches_syx, size_t(pvspresets::sci_midi_set3_patches_syxSize),
+            pvspresets::sci_midi_set3_5_waves_syx, size_t(pvspresets::sci_midi_set3_5_waves_syxSize),
+            false, false
+        },
+        {
+            "cary_collection", "Cary Collection",
+            pvspresets::cary_collection_patches_syx, size_t(pvspresets::cary_collection_patches_syxSize),
+            pvspresets::cary_collection_waves_syx, size_t(pvspresets::cary_collection_waves_syxSize),
+            false, false
+        },
+        {
+            "vs_keyboard_library", "VS Keyboard Library",
+            pvspresets::vs_keyboard_library_patches_syx, size_t(pvspresets::vs_keyboard_library_patches_syxSize),
+            pvspresets::vs_keyboard_library_waves_syx, size_t(pvspresets::vs_keyboard_library_waves_syxSize),
+            false, false
+        },
+        {
+            "christian_internal", "Christian Internal",
+            pvspresets::christian_internal_patches_syx, size_t(pvspresets::christian_internal_patches_syxSize),
+            pvspresets::christian_internal_waves_syx, size_t(pvspresets::christian_internal_waves_syxSize),
+            false, false
+        },
+        {
+            "john_moser", "John Moser Collection",
+            pvspresets::john_moser_patches_syx, size_t(pvspresets::john_moser_patches_syxSize),
+            pvspresets::john_moser_waves_syx, size_t(pvspresets::john_moser_waves_syxSize),
+            false, false
+        },
+        {
+            "openam_curated", "OpenAM Curated",
+            nullptr, 0u,
+            nullptr, 0u,
+            true, false
+        },
+        {
+            "akwf_cc0_waves", "AKWF CC0 Waves (32 Waves)",
+            nullptr, 0u,
+            pvspresets::akwf_cc0_waves_syx, size_t(pvspresets::akwf_cc0_waves_syxSize),
+            false, true
+        }
+    };
+    return kBanks;
+}
 
 OpenAmProphetVsProcessor::OpenAmProphetVsProcessor()
     : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       apvts_(*this, nullptr, "PARAMS", createParameterLayout()) {
     (void)suite::StandaloneAudioBridge::instance();
+    const auto& specs = pvsparams::allParams();
+    for (size_t i = 0; i < specs.size(); ++i) {
+        synthRawPtrs_[i] = apvts_.getRawParameterValue(specs[i].apvtsId);
+        lastApvtsSynthVal_[i] = specs[i].defaultVal;
+    }
+
     userBanksRoot_ = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
                          .getChildFile("Alan Marcero")
                          .getChildFile("OpenAM-ProphetVS")
@@ -46,10 +143,15 @@ OpenAmProphetVsProcessor::OpenAmProphetVsProcessor()
     }
     rtSettings_.publish(extSettings_.rt);
 
+    {
+        std::lock_guard<std::mutex> lock(hwMutex_);
+        seedDefaultPreBundledBanksLocked();
+    }
     autoDiscoverAndLoadRom();
     {
         std::lock_guard<std::mutex> lock(hwMutex_);
         board_.setTurboMidi(extSettings_.rt.turboMidi);
+        syncBoardEditBufferToApvtsLocked();
         updateSnapshotLocked();
     }
 
@@ -69,6 +171,48 @@ OpenAmProphetVsProcessor::~OpenAmProphetVsProcessor() {
     lastSession_.shutdown();
 }
 
+void OpenAmProphetVsProcessor::setStorageRootForTesting(const juce::File& tempDir) {
+    userBanksRoot_ = tempDir.getChildFile("UserBanks");
+    rebuildPatchManagerBanks();
+}
+
+bool OpenAmProphetVsProcessor::isButtonHeldForTesting(pvs::ButtonId btn) const {
+    std::lock_guard<std::mutex> lock(hwMutex_);
+    return board_.isButtonHeld(btn);
+}
+
+void OpenAmProphetVsProcessor::seedDefaultPreBundledBanksLocked() {
+    // Seed Internal NVRAM with clean SCI Factory Set 1 + Factory Waves (00 ZENNY 1).
+    const auto& banks = bundledBanks();
+    std::array<uint8_t, pvs::kProgramBankBytes> intBank{};
+    std::array<uint8_t, pvs::kWaveBankBytes> intWaves{};
+    if (pvs::decodeProgramBankSysex(static_cast<const uint8_t*>(banks[0].patchSyx), banks[0].patchSyxSize, intBank))
+        board_.loadProgramBank(intBank.data(), false);
+    if (pvs::decodeWaveBankSysex(static_cast<const uint8_t*>(banks[0].waveSyx), banks[0].waveSyxSize, intWaves))
+        board_.loadWaveBank(intWaves.data(), false);
+
+    // Seed Virtual RAM Cartridge with SCI Factory ROM Cart Set 2 + ROM Cart Waves (00 NEWRHOAD).
+    std::array<uint8_t, pvs::kProgramBankBytes> cartBank{};
+    std::array<uint8_t, pvs::kWaveBankBytes> cartWaves{};
+    if (pvs::decodeProgramBankSysex(static_cast<const uint8_t*>(banks[1].patchSyx), banks[1].patchSyxSize, cartBank))
+        board_.loadProgramBank(cartBank.data(), true);
+    if (pvs::decodeWaveBankSysex(static_cast<const uint8_t*>(banks[1].waveSyx), banks[1].waveSyxSize, cartWaves))
+        board_.loadWaveBank(cartWaves.data(), true);
+
+    activeBankIdx_ = 0;
+    activeCartBankIdx_ = 1;
+    board_.selectProgramNoRom(0, false);
+}
+
+void OpenAmProphetVsProcessor::sendBootEnableMidiParamsLocked() {
+    if (!board_.romLoaded())
+        return;
+    // F0 01 7E F7 sets $B817/$B819/$B81B/$B81D and volatile $FFCCC3 = 3 for live NRPN RX.
+    const auto enableMsg = pvs::makeEnableAllMidiParamsSysex();
+    board_.sendMidiIn(enableMsg.data(), enableMsg.size());
+    board_.stepCycles(240000);
+}
+
 void OpenAmProphetVsProcessor::timerCallback() {
     undo_.pushSnapshot(capturePatchStateBlock(), "panel");
 }
@@ -81,9 +225,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenAmProphetVsProcessor::cr
         const int p = juce::roundToInt(v * 100.0f);
         return (p > 0 ? "+" : "") + juce::String(p) + "%";
     };
-    auto intFmt = [](int v, int) { return juce::String(v); };
 
-    // Performance & Output group — preserves all 7 original v1 parameter IDs!
+    // Performance & Output group preserves all 7 original v1 parameter IDs.
     auto perfGroup = std::make_unique<juce::AudioProcessorParameterGroup>("perf", "Performance & Output", "|");
     perfGroup->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID("joyX", 1), "Vector Joystick X (A-C)",
@@ -113,61 +256,24 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenAmProphetVsProcessor::cr
         juce::ParameterID("authenticDac", 1), "Authentic 12-bit 31.25kHz DAC", true));
     layout.add(std::move(perfGroup));
 
-    // Vector Oscillators group (bridged to 68000 Edit Buffer $C000..$C003)
-    auto oscGroup = std::make_unique<juce::AudioProcessorParameterGroup>("osc", "Vector Oscillators", "|");
-    oscGroup->addChild(std::make_unique<juce::AudioParameterInt>(
-        juce::ParameterID("oscWaveA", 1), "Osc A Wave", 0, 127, 33,
-        juce::AudioParameterIntAttributes().withStringFromValueFunction(intFmt)));
-    oscGroup->addChild(std::make_unique<juce::AudioParameterInt>(
-        juce::ParameterID("oscWaveB", 1), "Osc B Wave", 0, 127, 48,
-        juce::AudioParameterIntAttributes().withStringFromValueFunction(intFmt)));
-    oscGroup->addChild(std::make_unique<juce::AudioParameterInt>(
-        juce::ParameterID("oscWaveC", 1), "Osc C Wave", 0, 127, 64,
-        juce::AudioParameterIntAttributes().withStringFromValueFunction(intFmt)));
-    oscGroup->addChild(std::make_unique<juce::AudioParameterInt>(
-        juce::ParameterID("oscWaveD", 1), "Osc D Wave", 0, 127, 82,
-        juce::AudioParameterIntAttributes().withStringFromValueFunction(intFmt)));
-    layout.add(std::move(oscGroup));
-
-    // CEM3379 Filter & Modulation group (bridged to Edit Buffer $C00C..$C044)
-    auto fltGroup = std::make_unique<juce::AudioProcessorParameterGroup>("flt", "Filter & Modulation", "|");
-    fltGroup->addChild(std::make_unique<juce::AudioParameterInt>(
-        juce::ParameterID("filterCutoff", 1), "Filter Cutoff", 0, 99, 68,
-        juce::AudioParameterIntAttributes().withStringFromValueFunction([](int v, int) {
-            const float hz = 25.0f * std::pow(640.0f, static_cast<float>(v) / 99.0f);
-            return hz >= 1000.0f ? juce::String(hz / 1000.0f, 2) + " kHz" : juce::String(juce::roundToInt(hz)) + " Hz";
-        })));
-    fltGroup->addChild(std::make_unique<juce::AudioParameterInt>(
-        juce::ParameterID("filterRes", 1), "Filter Resonance", 0, 99, 26,
-        juce::AudioParameterIntAttributes().withStringFromValueFunction([](int v, int) { return juce::String(v) + "%"; })));
-    fltGroup->addChild(std::make_unique<juce::AudioParameterInt>(
-        juce::ParameterID("filterEnvAmt", 1), "Filter Env Amount", 0, 99, 42,
-        juce::AudioParameterIntAttributes().withStringFromValueFunction(intFmt)));
-    fltGroup->addChild(std::make_unique<juce::AudioParameterInt>(
-        juce::ParameterID("lfo1Rate", 1), "LFO 1 Rate", 0, 99, 46,
-        juce::AudioParameterIntAttributes().withStringFromValueFunction(intFmt)));
-    fltGroup->addChild(std::make_unique<juce::AudioParameterInt>(
-        juce::ParameterID("lfo2Rate", 1), "LFO 2 Rate", 0, 99, 32,
-        juce::AudioParameterIntAttributes().withStringFromValueFunction(intFmt)));
-    fltGroup->addChild(std::make_unique<juce::AudioParameterInt>(
-        juce::ParameterID("chorusRate", 1), "Chorus Rate", 0, 99, 26,
-        juce::AudioParameterIntAttributes().withStringFromValueFunction(intFmt)));
-    fltGroup->addChild(std::make_unique<juce::AudioParameterInt>(
-        juce::ParameterID("chorusDepth", 1), "Chorus Depth", 0, 99, 48,
-        juce::AudioParameterIntAttributes().withStringFromValueFunction([](int v, int) { return juce::String(v) + "%"; })));
-    fltGroup->addChild(std::make_unique<juce::AudioParameterInt>(
-        juce::ParameterID("glide", 1), "Glide Amount", 0, 99, 0,
-        juce::AudioParameterIntAttributes().withStringFromValueFunction(intFmt)));
-    fltGroup->addChild(std::make_unique<juce::AudioParameterInt>(
-        juce::ParameterID("unisonDetune", 1), "Unison Detune", 0, 7, 0,
-        juce::AudioParameterIntAttributes().withStringFromValueFunction(intFmt)));
-    layout.add(std::move(fltGroup));
+    // All 143 synthesis & modulation parameters covering every editable field of $C000..$C073.
+    auto synthGroup = std::make_unique<juce::AudioProcessorParameterGroup>("synth", "Prophet VS Synthesis", "|");
+    for (const auto& s : pvsparams::allParams()) {
+        const auto pid = s.id;
+        synthGroup->addChild(std::make_unique<juce::AudioParameterInt>(
+            juce::ParameterID(s.apvtsId, 1), s.fullName, s.minVal, s.maxVal, s.defaultVal,
+            juce::AudioParameterIntAttributes().withStringFromValueFunction([pid](int v, int) {
+                return juce::String(pvsparams::formatValue(pvsparams::spec(pid), v));
+            })));
+    }
+    layout.add(std::move(synthGroup));
 
     return layout;
 }
 
 bool OpenAmProphetVsProcessor::tryLoadRomFromDirectory(const juce::File& dir) {
-    if (!dir.isDirectory()) return false;
+    if (!dir.isDirectory())
+        return false;
 
     juce::Array<juce::File> bins;
     dir.findChildFiles(bins, juce::File::findFiles, false, "*.bin;*.BIN;*.rom;*.ROM");
@@ -178,9 +284,11 @@ bool OpenAmProphetVsProcessor::tryLoadRomFromDirectory(const juce::File& dir) {
         const auto lower = f.getFileName().toLowerCase();
         if (sz == 65536 && (lower.contains("vs") || lower.contains("prophet"))) {
             full64k = f;
-        } else if (sz == 32768) {
+            continue;
+        }
+        if (sz == 32768) {
             if (isHighRomName(lower)) msbFile = f;
-            else if (isLowRomName(lower)) lsbFile = f;
+            if (isLowRomName(lower)) lsbFile = f;
         }
     }
 
@@ -189,8 +297,9 @@ bool OpenAmProphetVsProcessor::tryLoadRomFromDirectory(const juce::File& dir) {
         if (msbFile.loadFileAsData(mbH) && lsbFile.loadFileAsData(mbL)) {
             if (board_.loadRomSplit(static_cast<const uint8_t*>(mbH.getData()), mbH.getSize(),
                                     static_cast<const uint8_t*>(mbL.getData()), mbL.getSize())) {
-                board_.reset(true);
+                board_.reset(false);
                 board_.bootToReady();
+                sendBootEnableMidiParamsLocked();
                 loadedRomPath_ = msbFile.getFullPathName();
                 loadedRomSha256_ = suite::sha256Hex(board_.rom().data(), board_.rom().size());
                 loadedRomCrc32_ = suite::crc32(board_.rom().data(), board_.rom().size());
@@ -204,8 +313,9 @@ bool OpenAmProphetVsProcessor::tryLoadRomFromDirectory(const juce::File& dir) {
         juce::MemoryBlock mb;
         if (full64k.loadFileAsData(mb)) {
             if (board_.loadRomInterleaved(static_cast<const uint8_t*>(mb.getData()), mb.getSize())) {
-                board_.reset(true);
+                board_.reset(false);
                 board_.bootToReady();
+                sendBootEnableMidiParamsLocked();
                 loadedRomPath_ = full64k.getFullPathName();
                 loadedRomSha256_ = suite::sha256Hex(board_.rom().data(), board_.rom().size());
                 loadedRomCrc32_ = suite::crc32(board_.rom().data(), board_.rom().size());
@@ -219,7 +329,8 @@ bool OpenAmProphetVsProcessor::tryLoadRomFromDirectory(const juce::File& dir) {
     dir.findChildFiles(zips, juce::File::findFiles, false, "*Prophet*VS*.zip;*prophet*vs*.zip");
     for (const auto& zf : zips) {
         juce::String dummy;
-        if (loadRomFile(zf, dummy)) return true;
+        if (loadRomFile(zf, dummy))
+            return true;
     }
     return false;
 }
@@ -238,9 +349,10 @@ bool OpenAmProphetVsProcessor::autoDiscoverAndLoadRom() {
     candidates.push_back(juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Downloads"));
 
     for (const auto& dir : candidates) {
-        if (tryLoadRomFromDirectory(dir)) return true;
+        if (tryLoadRomFromDirectory(dir))
+            return true;
     }
-    romStatus_ = "Place v1.2 High/Low EPROMs in roms/ or click LOAD ROM";
+    romStatus_ = "BYOR Standby (Load OS r1.2 ROM)";
     return false;
 }
 
@@ -256,47 +368,60 @@ bool OpenAmProphetVsProcessor::loadRomFile(const juce::File& file, juce::String&
         juce::MemoryBlock mbH, mbL, mb64;
         for (int i = 0; i < zip.getNumEntries(); ++i) {
             const auto* e = zip.getEntry(i);
-            if (!e || e->filename.endsWithChar('/')) continue;
+            if (!e || e->filename.endsWithChar('/'))
+                continue;
             const auto lower = e->filename.toLowerCase();
             if (e->uncompressedSize == 32768) {
                 std::unique_ptr<juce::InputStream> is(zip.createStreamForEntry(i));
-                if (!is) continue;
-                if (isHighRomName(lower) || mbH.getSize() == 0) {
-                    if (isLowRomName(lower) && mbL.getSize() == 0) is->readIntoMemoryBlock(mbL);
-                    else is->readIntoMemoryBlock(mbH);
-                } else if (mbL.getSize() == 0) {
+                if (!is)
+                    continue;
+                if (isLowRomName(lower) && mbL.getSize() == 0) {
                     is->readIntoMemoryBlock(mbL);
+                    continue;
                 }
-            } else if (e->uncompressedSize == 65536) {
+                if (isHighRomName(lower) || mbH.getSize() == 0) {
+                    is->readIntoMemoryBlock(mbH);
+                    continue;
+                }
+                if (mbL.getSize() == 0)
+                    is->readIntoMemoryBlock(mbL);
+                continue;
+            }
+            if (e->uncompressedSize == 65536) {
                 std::unique_ptr<juce::InputStream> is(zip.createStreamForEntry(i));
-                if (is) is->readIntoMemoryBlock(mb64);
+                if (is)
+                    is->readIntoMemoryBlock(mb64);
             }
         }
         std::lock_guard<std::mutex> lock(hwMutex_);
-        if (mbH.getSize() == 32768 && mbL.getSize() == 32768 &&
-            board_.loadRomSplit(static_cast<const uint8_t*>(mbH.getData()), mbH.getSize(),
-                                static_cast<const uint8_t*>(mbL.getData()), mbL.getSize())) {
-            board_.reset(true);
+        if (mbH.getSize() == 32768 && mbL.getSize() == 32768
+            && board_.loadRomSplit(static_cast<const uint8_t*>(mbH.getData()), mbH.getSize(),
+                                   static_cast<const uint8_t*>(mbL.getData()), mbL.getSize())) {
+            board_.reset(false);
             board_.bootToReady();
+            sendBootEnableMidiParamsLocked();
             engine_.resetAudio();
             loadedRomPath_ = file.getFullPathName();
             loadedRomSha256_ = suite::sha256Hex(board_.rom().data(), board_.rom().size());
             loadedRomCrc32_ = suite::crc32(board_.rom().data(), board_.rom().size());
             romStatus_ = "Prophet VS OS r1.2 (" + file.getFileName().toStdString() + ")";
+            syncBoardEditBufferToApvtsLocked();
             updateSnapshotLocked();
             lastSession_.markDirty();
             statusOut = "Loaded High+Low EPROMs from ZIP.";
             return true;
         }
-        if (mb64.getSize() == 65536 &&
-            board_.loadRomInterleaved(static_cast<const uint8_t*>(mb64.getData()), mb64.getSize())) {
-            board_.reset(true);
+        if (mb64.getSize() == 65536
+            && board_.loadRomInterleaved(static_cast<const uint8_t*>(mb64.getData()), mb64.getSize())) {
+            board_.reset(false);
             board_.bootToReady();
+            sendBootEnableMidiParamsLocked();
             engine_.resetAudio();
             loadedRomPath_ = file.getFullPathName();
             loadedRomSha256_ = suite::sha256Hex(board_.rom().data(), board_.rom().size());
             loadedRomCrc32_ = suite::crc32(board_.rom().data(), board_.rom().size());
             romStatus_ = file.getFileName().toStdString();
+            syncBoardEditBufferToApvtsLocked();
             updateSnapshotLocked();
             lastSession_.markDirty();
             statusOut = "Loaded 64KB ROM from ZIP.";
@@ -311,23 +436,27 @@ bool OpenAmProphetVsProcessor::loadRomFile(const juce::File& file, juce::String&
         if (file.loadFileAsData(mb)) {
             std::lock_guard<std::mutex> lock(hwMutex_);
             if (board_.loadRomInterleaved(static_cast<const uint8_t*>(mb.getData()), mb.getSize())) {
-                board_.reset(true);
+                board_.reset(false);
                 board_.bootToReady();
+                sendBootEnableMidiParamsLocked();
                 engine_.resetAudio();
                 loadedRomPath_ = file.getFullPathName();
                 loadedRomSha256_ = suite::sha256Hex(board_.rom().data(), board_.rom().size());
                 loadedRomCrc32_ = suite::crc32(board_.rom().data(), board_.rom().size());
                 romStatus_ = file.getFileName().toStdString();
+                syncBoardEditBufferToApvtsLocked();
                 updateSnapshotLocked();
                 lastSession_.markDirty();
                 statusOut = "Loaded 64KB Prophet VS ROM.";
                 return true;
             }
         }
-    } else if (file.getSize() == 32768) {
+    }
+    if (file.getSize() == 32768) {
         std::lock_guard<std::mutex> lock(hwMutex_);
         if (tryLoadRomFromDirectory(file.getParentDirectory())) {
             engine_.resetAudio();
+            syncBoardEditBufferToApvtsLocked();
             updateSnapshotLocked();
             lastSession_.markDirty();
             statusOut = "Loaded High & Low EPROM pair.";
@@ -335,59 +464,176 @@ bool OpenAmProphetVsProcessor::loadRomFile(const juce::File& file, juce::String&
         }
     }
 
-    statusOut = "Unsupported ROM file (select v1.2 ZIP, 64KB interleaved BIN, or High/Low 32KB BIN pair).";
+    statusOut = "Unsupported ROM file (select v1.2 ZIP, 64KB BIN, or High/Low 32KB BIN pair).";
     return false;
+}
+
+bool OpenAmProphetVsProcessor::loadBundledBank(int bankIndex, bool toCartridge) {
+    const auto& banks = bundledBanks();
+    if (bankIndex < 0 || static_cast<size_t>(bankIndex) >= banks.size())
+        return false;
+    const auto& desc = banks[static_cast<size_t>(bankIndex)];
+    {
+        std::lock_guard<std::mutex> lock(hwMutex_);
+        drainUiCommandsLocked();
+        const auto locked = captureLockedSynthParamsLocked();
+
+        if (desc.isCuratedBuiltIn) {
+            if (!toCartridge) {
+                board_.populateCuratedVectorBank();
+            }
+            if (toCartridge) {
+                pvs::ProphetVsBoard tmp;
+                tmp.populateCuratedVectorBank();
+                board_.loadProgramBank(tmp.nvram().data(), true);
+                board_.loadWaveBank(tmp.nvram().data() + 0x2008u, true);
+            }
+        }
+        if (!desc.isCuratedBuiltIn) {
+            if (desc.patchSyx != nullptr && desc.patchSyxSize > 0u) {
+                std::array<uint8_t, pvs::kProgramBankBytes> bank{};
+                if (!pvs::decodeProgramBankSysex(static_cast<const uint8_t*>(desc.patchSyx), desc.patchSyxSize, bank))
+                    return false;
+                board_.loadProgramBank(bank.data(), toCartridge);
+            }
+            if (desc.waveSyx != nullptr && desc.waveSyxSize > 0u) {
+                std::array<uint8_t, pvs::kWaveBankBytes> waves{};
+                if (!pvs::decodeWaveBankSysex(static_cast<const uint8_t*>(desc.waveSyx), desc.waveSyxSize, waves))
+                    return false;
+                board_.loadWaveBank(waves.data(), toCartridge);
+            }
+        }
+
+        if (!desc.waveBankOnly) {
+            if (toCartridge) activeCartBankIdx_ = bankIndex;
+            if (!toCartridge) activeBankIdx_ = bankIndex;
+            if (board_.ledCart() == toCartridge) {
+                board_.selectProgram(board_.currentProgram());
+                if (board_.romLoaded())
+                    board_.stepCycles(800000);
+            }
+        }
+        restoreLockedSynthParamsLocked(locked);
+        syncBoardEditBufferToApvtsLocked();
+        updateSnapshotLocked();
+    }
+    rebuildPatchManagerBanks();
+    lastSession_.markDirty();
+    return true;
 }
 
 bool OpenAmProphetVsProcessor::loadSysexFile(const juce::File& file, juce::String& statusOut) {
     juce::MemoryBlock mb;
-    if (!file.loadFileAsData(mb) || mb.getSize() < 8) {
-        statusOut = "Failed to read SysEx file.";
+    if (!file.loadFileAsData(mb) || mb.getSize() < 4) {
+        statusOut = "Failed to read SysEx/MIDI file.";
         return false;
     }
-    const auto* bytes = static_cast<const uint8_t*>(mb.getData());
-    if (bytes[0] != 0xF0) {
-        statusOut = "Not a valid MIDI SysEx (.syx) file.";
+
+    const auto msgs = pvs::extractSysexMessagesFromBytes(static_cast<const uint8_t*>(mb.getData()), mb.getSize());
+    if (msgs.empty()) {
+        statusOut = "No valid MIDI SysEx messages found in file.";
         return false;
     }
-    std::lock_guard<std::mutex> lock(hwMutex_);
-    if (!board_.romLoaded()) {
-        statusOut = "Load Prophet VS ROM first.";
-        return false;
+
+    pvs::DecodedSysexSummary summary;
+    const bool decodedKnown = pvs::decodeSysexCollection(msgs, summary);
+    bool toCart = false;
+    {
+        std::lock_guard<std::mutex> lock(hwMutex_);
+        drainUiCommandsLocked();
+        toCart = board_.ledCart();
+        const auto locked = captureLockedSynthParamsLocked();
+
+        if (decodedKnown) {
+            if (summary.hasProgramBank)
+                board_.loadProgramBank(summary.programBank.data(), toCart);
+            if (summary.hasWaveBank)
+                board_.loadWaveBank(summary.waveBank.data(), toCart);
+            int lastProg = board_.currentProgram();
+            for (const auto& sp : summary.singlePrograms) {
+                board_.loadSingleProgram(sp.first, sp.second.data(), toCart);
+                lastProg = sp.first;
+            }
+            board_.selectProgram(lastProg);
+            if (board_.romLoaded())
+                board_.stepCycles(800000);
+            restoreLockedSynthParamsLocked(locked);
+            syncBoardEditBufferToApvtsLocked();
+            updateSnapshotLocked();
+        }
+        if (!decodedKnown) {
+            if (!board_.romLoaded()) {
+                statusOut = "Non-bank SysEx requires a loaded OS r1.2 ROM.";
+                return false;
+            }
+            for (const auto& raw : summary.rawOtherMessages) {
+                board_.sendMidiIn(raw.data(), raw.size());
+                // Step until ACIA RX drains completely (no arbitrary 60M truncation cap).
+                int guard = 0;
+                while (board_.pendingMidiRxCount() > 0 && guard < 40000) {
+                    board_.stepCycles(4096);
+                    ++guard;
+                }
+                board_.stepCycles(400000);
+            }
+            restoreLockedSynthParamsLocked(locked);
+            syncBoardEditBufferToApvtsLocked();
+            updateSnapshotLocked();
+        }
     }
-    board_.sendMidiIn(bytes, mb.getSize());
-    const int cyclesToProcess = static_cast<int>(mb.getSize()) * 3200 + 800000;
-    board_.stepCycles(std::min(cyclesToProcess, 60000000));
-    updateSnapshotLocked();
+
     lastSession_.markDirty();
-    statusOut = "Sent " + juce::String(mb.getSize()) + " bytes to Prophet VS MIDI ACIA.";
+    if (decodedKnown) {
+        rebuildPatchManagerBanks();
+        statusOut = "Loaded Prophet VS SysEx into " + juce::String(toCart ? "Cartridge" : "Internal") + " memory.";
+        return true;
+    }
+    statusOut = "Streamed SysEx packet(s) to Prophet VS MIDI ACIA.";
     return true;
 }
 
 bool OpenAmProphetVsProcessor::exportCurrentProgramSysex(const juce::File& file, juce::String& statusOut) {
     std::lock_guard<std::mutex> lock(hwMutex_);
+    drainUiCommandsLocked();
     const int prog = std::clamp(board_.currentProgram(), 0, 99);
-    const auto& nv = board_.nvram();
-    const size_t off = static_cast<size_t>(prog) * 0x52u;
-    std::vector<uint8_t> syx;
-    syx.reserve(170);
-    syx.push_back(0xF0);
-    syx.push_back(0x01); // Sequential Circuits
-    syx.push_back(0x0A); // Prophet VS
-    syx.push_back(0x02); // Program data
-    syx.push_back(static_cast<uint8_t>(prog & 0x7F));
-    for (size_t i = 0; i < 0x52u && (off + i) < nv.size(); ++i) {
-        const uint8_t b = nv[off + i];
-        syx.push_back(static_cast<uint8_t>(b & 0x0Fu));
-        syx.push_back(static_cast<uint8_t>((b >> 4) & 0x0Fu));
+    const bool fromCart = board_.ledCart();
+    if (patchDirty_.load(std::memory_order_relaxed)) {
+        const auto editBuf = board_.captureEditBuffer();
+        board_.packProgramToBank(prog, fromCart, editBuf);
     }
-    syx.push_back(0xF7);
-
+    const auto packed = board_.exportPackedProgram(prog, fromCart);
+    const auto syx = pvs::encodeSingleProgramSysex(prog, packed.data());
     if (file.replaceWithData(syx.data(), syx.size())) {
-        statusOut = "Exported Program " + juce::String(prog) + " SysEx.";
+        statusOut = "Exported 169-byte Program " + juce::String::formatted("%02d", prog) + " SysEx.";
         return true;
     }
     statusOut = "Failed to write SysEx file.";
+    return false;
+}
+
+bool OpenAmProphetVsProcessor::exportProgramBankSysex(const juce::File& file, juce::String& statusOut) {
+    std::lock_guard<std::mutex> lock(hwMutex_);
+    const bool fromCart = board_.ledCart();
+    const uint8_t* ptr = fromCart ? board_.cartRam().data() : board_.nvram().data();
+    const auto syx = pvs::encodeProgramBankSysex(ptr);
+    if (file.replaceWithData(syx.data(), syx.size())) {
+        statusOut = "Exported 16,405-byte All-100 Program Bank SysEx.";
+        return true;
+    }
+    statusOut = "Failed to write Program Bank SysEx.";
+    return false;
+}
+
+bool OpenAmProphetVsProcessor::exportWaveBankSysex(const juce::File& file, juce::String& statusOut) {
+    std::lock_guard<std::mutex> lock(hwMutex_);
+    const bool fromCart = board_.ledCart();
+    const uint8_t* ptr = (fromCart ? board_.cartRam().data() : board_.nvram().data()) + 0x2008u;
+    const auto syx = pvs::encodeWaveBankSysex(ptr);
+    if (file.replaceWithData(syx.data(), syx.size())) {
+        statusOut = "Exported 12,293-byte All-32 User Waves SysEx.";
+        return true;
+    }
+    statusOut = "Failed to write User Waves SysEx.";
     return false;
 }
 
@@ -405,7 +651,11 @@ bool OpenAmProphetVsProcessor::importNvramBackup(const juce::File& file) {
     if (board_.romLoaded()) {
         board_.reset(false);
         board_.bootToReady();
+        sendBootEnableMidiParamsLocked();
     }
+    if (!board_.romLoaded())
+        board_.selectProgramNoRom(board_.currentProgram(), board_.ledCart());
+    syncBoardEditBufferToApvtsLocked();
     updateSnapshotLocked();
     lastSession_.markDirty();
     return true;
@@ -417,6 +667,8 @@ bool OpenAmProphetVsProcessor::loadCartridgeFile(const juce::File& file) {
         return false;
     std::lock_guard<std::mutex> lock(hwMutex_);
     board_.loadCartRam(static_cast<const uint8_t*>(mb.getData()), mb.getSize());
+    if (!board_.romLoaded() && board_.ledCart())
+        board_.selectProgramNoRom(board_.currentProgram(), true);
     updateSnapshotLocked();
     lastSession_.markDirty();
     return true;
@@ -462,12 +714,135 @@ void OpenAmProphetVsProcessor::enqueueCmd(const UiCmd& cmd) noexcept {
     uiCmdFifo_.push(cmd);
 }
 
+void OpenAmProphetVsProcessor::applySynthParamLocked(pvsparams::ParamId id, int rawVal) {
+    const auto& s = pvsparams::spec(id);
+    const int clamped = pvsparams::clampParam(s, rawVal);
+    lastApvtsSynthVal_[static_cast<size_t>(id)] = clamped;
+
+    // Mirror straight into edit buffer so UI/snapshot stays instant even before 68000 ACIA drains.
+    auto buf = board_.captureEditBuffer();
+    pvsparams::writeParamToWorkRam(s, buf.data(), clamped);
+    board_.restoreEditBuffer(buf);
+
+    if (board_.romLoaded() && !s.stockNrpnNoOp) {
+        const uint8_t ch = board_.nvram()[0x3813] & 0x0Fu;
+        const auto nrpn = pvsparams::encodeNrpnMessage(s, clamped, ch);
+        board_.sendMidiIn(nrpn.data(), nrpn.size());
+    }
+    patchDirty_.store(true, std::memory_order_relaxed);
+}
+
+std::vector<std::pair<pvsparams::ParamId, int>> OpenAmProphetVsProcessor::captureLockedSynthParamsLocked() const {
+    std::vector<std::pair<pvsparams::ParamId, int>> out;
+    const auto buf = board_.captureEditBuffer();
+    for (const auto& s : pvsparams::allParams()) {
+        if (!midiCc_.isLocked(s.apvtsId))
+            continue;
+        out.emplace_back(s.id, pvsparams::readParamFromWorkRam(s, buf.data()));
+    }
+    return out;
+}
+
+void OpenAmProphetVsProcessor::restoreLockedSynthParamsLocked(const std::vector<std::pair<pvsparams::ParamId, int>>& saved) {
+    for (const auto& kv : saved)
+        applySynthParamLocked(kv.first, kv.second);
+}
+
+void OpenAmProphetVsProcessor::handleNoRomButtonTapLocked(pvs::ButtonId btn) {
+    if (board_.romLoaded())
+        return;
+    if (btn == pvs::ButtonId::CartInt) {
+        const auto locked = captureLockedSynthParamsLocked();
+        board_.setCartModeNoRom(!board_.ledCart());
+        restoreLockedSynthParamsLocked(locked);
+        syncBoardEditBufferToApvtsLocked();
+        return;
+    }
+    if (btn == pvs::ButtonId::ChorusLeft || btn == pvs::ButtonId::ChorusRight) {
+        const int cur = board_.workRamByte(0xC042) & 3;
+        const int bit = (btn == pvs::ButtonId::ChorusLeft) ? 1 : 2;
+        applySynthParamLocked(pvsparams::ParamId::ChorusMode, cur ^ bit);
+        board_.selectProgramNoRom(board_.currentProgram(), board_.ledCart());
+        return;
+    }
+    if (btn == pvs::ButtonId::Split || btn == pvs::ButtonId::Double) {
+        const int cur = board_.workRamByte(0xC03B) & 3;
+        const int target = (btn == pvs::ButtonId::Split) ? 1 : 2;
+        applySynthParamLocked(pvsparams::ParamId::KbMode, (cur == target) ? 0 : target);
+        return;
+    }
+    // 2-digit Program Select keypad 0..9 in no-ROM standby mode.
+    int digit = -1;
+    if (btn == pvs::ButtonId::Key0) digit = 0;
+    if (btn == pvs::ButtonId::Key1) digit = 1;
+    if (btn == pvs::ButtonId::Key2) digit = 2;
+    if (btn == pvs::ButtonId::Key3) digit = 3;
+    if (btn == pvs::ButtonId::Key4) digit = 4;
+    if (btn == pvs::ButtonId::Key5) digit = 5;
+    if (btn == pvs::ButtonId::Key6) digit = 6;
+    if (btn == pvs::ButtonId::Key7) digit = 7;
+    if (btn == pvs::ButtonId::Key8) digit = 8;
+    if (btn == pvs::ButtonId::Key9) digit = 9;
+    if (digit < 0)
+        return;
+    if (noRomDigitPrefix_ < 0) {
+        noRomDigitPrefix_ = digit;
+        return;
+    }
+    const int nextProg = noRomDigitPrefix_ * 10 + digit;
+    noRomDigitPrefix_ = -1;
+    const auto locked = captureLockedSynthParamsLocked();
+    board_.selectProgramNoRom(nextProg, board_.ledCart());
+    currentProgramAtomic_.store(nextProg, std::memory_order_relaxed);
+    restoreLockedSynthParamsLocked(locked);
+    syncBoardEditBufferToApvtsLocked();
+}
+
+void OpenAmProphetVsProcessor::handleNoRomComboLocked(pvs::ButtonId mod, pvs::ButtonId key) {
+    if (board_.romLoaded() || mod != pvs::ButtonId::Enter)
+        return;
+    const auto locked = captureLockedSynthParamsLocked();
+    if (key == pvs::ButtonId::Key0) {
+        // Enter+0: OS r1.2 Basic Patch.
+        for (const auto& s : pvsparams::allParams())
+            applySynthParamLocked(s.id, s.defaultVal);
+        restoreLockedSynthParamsLocked(locked);
+        syncBoardEditBufferToApvtsLocked();
+        return;
+    }
+    if (key == pvs::ButtonId::Key1) {
+        // Enter+1: OS r1.2 Basic Mixer Envelope (neutral center).
+        for (int i = 0; i < 5; ++i) {
+            applySynthParamLocked(static_cast<pvsparams::ParamId>(static_cast<int>(pvsparams::ParamId::MixX0) + i), 0);
+            applySynthParamLocked(static_cast<pvsparams::ParamId>(static_cast<int>(pvsparams::ParamId::MixY0) + i), 0);
+        }
+        restoreLockedSynthParamsLocked(locked);
+        syncBoardEditBufferToApvtsLocked();
+        return;
+    }
+    if (key == pvs::ButtonId::Key2) {
+        // Enter+2: OS r1.2 Random Patch (preserves locked parameters).
+        juce::Random rng(juce::Time::getHighResolutionTicks());
+        for (const auto& s : pvsparams::allParams()) {
+            if (midiCc_.isLocked(s.apvtsId))
+                continue;
+            const int v = s.minVal + rng.nextInt(s.maxVal - s.minVal + 1);
+            applySynthParamLocked(s.id, v);
+        }
+        restoreLockedSynthParamsLocked(locked);
+        syncBoardEditBufferToApvtsLocked();
+    }
+}
+
 void OpenAmProphetVsProcessor::drainUiCommandsLocked() {
     UiCmd cmd;
     while (uiCmdFifo_.pop(cmd)) {
+        if (extSettings_.rt.elBacklightKeepAwake)
+            board_.keepLcdBacklightAwake();
         switch (cmd.type) {
             case UiCmd::Type::TapButton:
                 board_.tapButton(static_cast<pvs::ButtonId>(cmd.i1), cmd.i2);
+                handleNoRomButtonTapLocked(static_cast<pvs::ButtonId>(cmd.i1));
                 patchDirty_.store(true, std::memory_order_relaxed);
                 break;
             case UiCmd::Type::SetButtonHeld:
@@ -476,6 +851,8 @@ void OpenAmProphetVsProcessor::drainUiCommandsLocked() {
             case UiCmd::Type::PressCombo:
                 board_.pressButtonCombo(static_cast<pvs::ButtonId>(cmd.i1),
                                         static_cast<pvs::ButtonId>(cmd.i2), 45);
+                handleNoRomComboLocked(static_cast<pvs::ButtonId>(cmd.i1),
+                                       static_cast<pvs::ButtonId>(cmd.i2));
                 patchDirty_.store(true, std::memory_order_relaxed);
                 break;
             case UiCmd::Type::Joystick:
@@ -488,11 +865,13 @@ void OpenAmProphetVsProcessor::drainUiCommandsLocked() {
             case UiCmd::Type::PitchWheel:
                 pitchWheel_ = std::clamp(cmd.f1, -1.0f, 1.0f);
                 board_.setPitchWheel(pitchWheel_);
+                adcPitchWriteCount_.fetch_add(1, std::memory_order_relaxed);
                 break;
             case UiCmd::Type::ModWheel:
                 modWheel_ = std::clamp(cmd.f1, 0.0f, 1.0f);
                 lastApvtsMod_ = modWheel_;
                 board_.setModWheel(modWheel_);
+                adcModWriteCount_.fetch_add(1, std::memory_order_relaxed);
                 break;
             case UiCmd::Type::DataSlider:
                 dataSlider_ = std::clamp(cmd.f1, 0.0f, 1.0f);
@@ -529,12 +908,34 @@ void OpenAmProphetVsProcessor::drainUiCommandsLocked() {
                 heldNotes_[static_cast<size_t>(cmd.i1 & 127)] = false;
                 board_.keyboardNoteOff(cmd.i1 & 127);
                 break;
-            case UiCmd::Type::SelectProgram:
-                board_.selectProgram(std::clamp(cmd.i1, 0, 99));
+            case UiCmd::Type::SelectProgram: {
+                const auto locked = captureLockedSynthParamsLocked();
+                const int p = std::clamp(cmd.i1, 0, 99);
+                board_.selectProgram(p);
+                if (board_.romLoaded())
+                    board_.stepCycles(400000);
                 currentProgramAtomic_.store(board_.currentProgram(), std::memory_order_relaxed);
+                restoreLockedSynthParamsLocked(locked);
+                syncBoardEditBufferToApvtsLocked();
                 patchDirty_.store(false, std::memory_order_relaxed);
                 midiCc_.clearPerformance();
                 break;
+            }
+            case UiCmd::Type::SetCartMode: {
+                const bool wantCart = (cmd.i1 != 0);
+                if (wantCart != board_.ledCart()) {
+                    const auto locked = captureLockedSynthParamsLocked();
+                    if (board_.romLoaded()) {
+                        board_.tapButton(pvs::ButtonId::CartInt, 35);
+                        board_.stepCycles(400000);
+                    }
+                    if (!board_.romLoaded())
+                        board_.setCartModeNoRom(wantCart);
+                    restoreLockedSynthParamsLocked(locked);
+                    syncBoardEditBufferToApvtsLocked();
+                }
+                break;
+            }
             case UiCmd::Type::Panic: {
                 for (int n = 0; n < 128; ++n) {
                     if (heldNotes_[static_cast<size_t>(n)]) {
@@ -542,9 +943,11 @@ void OpenAmProphetVsProcessor::drainUiCommandsLocked() {
                         heldNotes_[static_cast<size_t>(n)] = false;
                     }
                 }
+                pitchWheel_ = 0.0f;
+                board_.setPitchWheel(0.0f);
                 board_.setSustainPedal(false);
-                const uint8_t cc120[3] = { 0xB0, 120, 0 };
-                const uint8_t cc123[3] = { 0xB0, 123, 0 };
+                const uint8_t cc120[3] = { 0xB0u, 120u, 0u };
+                const uint8_t cc123[3] = { 0xB0u, 123u, 0u };
                 board_.sendMidiIn(cc120, 3);
                 board_.sendMidiIn(cc123, 3);
                 midiCc_.clearPerformance();
@@ -552,19 +955,21 @@ void OpenAmProphetVsProcessor::drainUiCommandsLocked() {
             }
             case UiCmd::Type::SetMixEnvPoint: {
                 const int pt = std::clamp(cmd.i1, 0, 4);
-                const int8_t mx = static_cast<int8_t>(std::clamp(static_cast<int>(std::lround(cmd.f1 * 63.0f)), -63, 63));
-                const int8_t my = static_cast<int8_t>(std::clamp(static_cast<int>(std::lround(cmd.f2 * 63.0f)), -63, 63));
-                board_.setWorkRamByte(static_cast<uint16_t>(0xC02F + pt), static_cast<uint8_t>(mx));
-                board_.setWorkRamByte(static_cast<uint16_t>(0xC034 + pt), static_cast<uint8_t>(my));
-                patchDirty_.store(true, std::memory_order_relaxed);
+                const int mx = std::clamp(static_cast<int>(std::lround(cmd.f1 * 63.0f)), -64, 63);
+                const int my = std::clamp(static_cast<int>(std::lround(cmd.f2 * 63.0f)), -64, 63);
+                applySynthParamLocked(static_cast<pvsparams::ParamId>(static_cast<int>(pvsparams::ParamId::MixX0) + pt), mx);
+                applySynthParamLocked(static_cast<pvsparams::ParamId>(static_cast<int>(pvsparams::ParamId::MixY0) + pt), my);
                 break;
             }
             case UiCmd::Type::SetOscWave: {
                 const int o = std::clamp(cmd.i1, 0, 3);
-                const uint8_t w = static_cast<uint8_t>(std::clamp(cmd.i2, 0, 127));
-                board_.setWorkRamByte(static_cast<uint16_t>(0xC000 + o), w);
-                lastApvtsOscWave_[static_cast<size_t>(o)] = w;
-                patchDirty_.store(true, std::memory_order_relaxed);
+                const int w = std::clamp(cmd.i2, 0, 127);
+                applySynthParamLocked(static_cast<pvsparams::ParamId>(o), w);
+                break;
+            }
+            case UiCmd::Type::SetSynthParam: {
+                if (cmd.i1 >= 0 && static_cast<size_t>(cmd.i1) < pvsparams::kParamCount)
+                    applySynthParamLocked(static_cast<pvsparams::ParamId>(cmd.i1), cmd.i2);
                 break;
             }
         }
@@ -591,6 +996,7 @@ void OpenAmProphetVsProcessor::syncApvtsToBoardLocked() {
         modWheel_ = mw;
         lastApvtsMod_ = mw;
         board_.setModWheel(modWheel_);
+        adcModWriteCount_.fetch_add(1, std::memory_order_relaxed);
     }
     if (std::abs(ds - lastApvtsData_) > 1e-4f) {
         dataSlider_ = ds;
@@ -613,33 +1019,14 @@ void OpenAmProphetVsProcessor::syncApvtsToBoardLocked() {
         engine_.setAuthenticDacMode(authenticDac_);
     }
 
-    // Bridge APVTS edit-buffer parameters straight into 68000 Work RAM when automated
-    static constexpr const char* kOscIds[4] = { "oscWaveA", "oscWaveB", "oscWaveC", "oscWaveD" };
-    for (int o = 0; o < 4; ++o) {
-        const int w = std::clamp(static_cast<int>(std::lround(midiCc_.valueFor(kOscIds[o]))), 0, 127);
-        if (w != lastApvtsOscWave_[static_cast<size_t>(o)]) {
-            lastApvtsOscWave_[static_cast<size_t>(o)] = w;
-            board_.setWorkRamByte(static_cast<uint16_t>(0xC000 + o), static_cast<uint8_t>(w));
-            patchDirty_.store(true, std::memory_order_relaxed);
-        }
+    // Bridge all 143 synthesis & routing APVTS parameters via OS r1.2 scaled NRPN (or workRam).
+    const auto& specs = pvsparams::allParams();
+    for (size_t i = 0; i < specs.size(); ++i) {
+        const auto& s = specs[i];
+        const int v = pvsparams::clampParam(s, static_cast<int>(std::lround(midiCc_.valueFor(synthRawPtrs_[i]))));
+        if (v != lastApvtsSynthVal_[i])
+            applySynthParamLocked(s.id, v);
     }
-    auto syncInt = [&](const char* id, int& lastVal, uint16_t addr, int lo, int hi) {
-        const int v = std::clamp(static_cast<int>(std::lround(midiCc_.valueFor(id))), lo, hi);
-        if (v != lastVal) {
-            lastVal = v;
-            board_.setWorkRamByte(addr, static_cast<uint8_t>(v));
-            patchDirty_.store(true, std::memory_order_relaxed);
-        }
-    };
-    syncInt("filterCutoff", lastApvtsCutoff_, 0xC00C, 0, 99);
-    syncInt("filterRes", lastApvtsRes_, 0xC00D, 0, 99);
-    syncInt("filterEnvAmt", lastApvtsFEnv_, 0xC00E, 0, 99);
-    syncInt("lfo1Rate", lastApvtsLfo1_, 0xC011, 0, 99);
-    syncInt("lfo2Rate", lastApvtsLfo2_, 0xC012, 0, 99);
-    syncInt("chorusRate", lastApvtsChorusRate_, 0xC043, 0, 99);
-    syncInt("chorusDepth", lastApvtsChorusDepth_, 0xC044, 0, 99);
-    syncInt("glide", lastApvtsGlide_, 0xC041, 0, 99);
-    syncInt("unisonDetune", lastApvtsUnison_, 0xC040, 0, 7);
 }
 
 void OpenAmProphetVsProcessor::syncBoardEditBufferToApvtsLocked() {
@@ -659,35 +1046,24 @@ void OpenAmProphetVsProcessor::syncBoardEditBufferToApvtsLocked() {
     lastApvtsBal_ = stereoBal_;
     lastApvtsDac_ = authenticDac_;
 
-    static constexpr const char* kOscIds[4] = { "oscWaveA", "oscWaveB", "oscWaveC", "oscWaveD" };
-    for (int o = 0; o < 4; ++o) {
-        const int w = board_.workRamByte(static_cast<uint16_t>(0xC000 + o)) & 0x7F;
-        lastApvtsOscWave_[static_cast<size_t>(o)] = w;
-        setParamSilently(apvts_, kOscIds[o], static_cast<float>(w));
+    const auto buf = board_.captureEditBuffer();
+    const auto& specs = pvsparams::allParams();
+    for (size_t i = 0; i < specs.size(); ++i) {
+        const auto& s = specs[i];
+        const int v = pvsparams::readParamFromWorkRam(s, buf.data());
+        lastApvtsSynthVal_[i] = v;
+        setParamSilently(apvts_, s.apvtsId, static_cast<float>(v));
     }
-    auto pullInt = [&](const char* id, int& lastVal, uint16_t addr, int hi) {
-        const int v = std::clamp(static_cast<int>(board_.workRamByte(addr)), 0, hi);
-        lastVal = v;
-        setParamSilently(apvts_, id, static_cast<float>(v));
-    };
-    pullInt("filterCutoff", lastApvtsCutoff_, 0xC00C, 99);
-    pullInt("filterRes", lastApvtsRes_, 0xC00D, 99);
-    pullInt("filterEnvAmt", lastApvtsFEnv_, 0xC00E, 99);
-    pullInt("lfo1Rate", lastApvtsLfo1_, 0xC011, 99);
-    pullInt("lfo2Rate", lastApvtsLfo2_, 0xC012, 99);
-    pullInt("chorusRate", lastApvtsChorusRate_, 0xC043, 99);
-    pullInt("chorusDepth", lastApvtsChorusDepth_, 0xC044, 99);
-    pullInt("glide", lastApvtsGlide_, 0xC041, 99);
-    pullInt("unisonDetune", lastApvtsUnison_, 0xC040, 7);
 }
 
 void OpenAmProphetVsProcessor::emitMidiClockIfNeededLocked(int numSamples, double bpm, bool playing) {
     if (playing && !hostWasPlaying_) {
-        const uint8_t startByte = 0xFA;
+        const uint8_t startByte = 0xFAu;
         board_.sendMidiIn(&startByte, 1);
         midiClockPhase_ = 0.0;
-    } else if (!playing && hostWasPlaying_) {
-        const uint8_t stopByte = 0xFC;
+    }
+    if (!playing && hostWasPlaying_) {
+        const uint8_t stopByte = 0xFCu;
         board_.sendMidiIn(&stopByte, 1);
     }
     hostWasPlaying_ = playing;
@@ -698,7 +1074,7 @@ void OpenAmProphetVsProcessor::emitMidiClockIfNeededLocked(int numSamples, doubl
     const double clocksPerSample = (safeBpm * 24.0) / (60.0 * sampleRate_);
     midiClockPhase_ += clocksPerSample * static_cast<double>(numSamples);
     while (midiClockPhase_ >= 1.0) {
-        const uint8_t clk = 0xF8;
+        const uint8_t clk = 0xF8u;
         board_.sendMidiIn(&clk, 1);
         midiClockPhase_ -= 1.0;
     }
@@ -713,7 +1089,6 @@ void OpenAmProphetVsProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         return;
     }
 
-    // Lock-free audio path: try_to_lock avoids blocking if an offline ROM/state load is in progress
     std::unique_lock<std::mutex> lock(hwMutex_, std::try_to_lock);
     if (!lock.owns_lock()) {
         buffer.clear();
@@ -725,7 +1100,6 @@ void OpenAmProphetVsProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     drainUiCommandsLocked();
     syncApvtsToBoardLocked();
 
-    // Bridge DAW tempo & transport into MC6850 MIDI Clock (0xF8/0xFA/0xFC)
     if (auto* ph = getPlayHead()) {
         if (auto pos = ph->getPosition()) {
             const double bpm = pos->getBpm().hasValue() ? *pos->getBpm() : 120.0;
@@ -736,7 +1110,6 @@ void OpenAmProphetVsProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     float* outL = buffer.getWritePointer(0);
     float* outR = buffer.getWritePointer(1);
 
-    // Sample-accurate MIDI sub-block rendering across event sample positions!
     int rendered = 0;
     for (const auto metadata : midiMessages) {
         const int eventPos = std::clamp(metadata.samplePosition, rendered, numSamples);
@@ -744,9 +1117,12 @@ void OpenAmProphetVsProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             engine_.renderBlock(board_, outL + rendered, outR + rendered, eventPos - rendered);
             rendered = eventPos;
         }
+        if (rt.elBacklightKeepAwake)
+            board_.keepLcdBacklightAwake();
 
         const auto msg = metadata.getMessage();
         const int ch = msg.getChannel();
+        const uint8_t chNib = static_cast<uint8_t>((ch - 1) & 0x0F);
         const bool chMatches = (rt.midiChannelFilter == 0) || (ch == rt.midiChannelFilter);
 
         if (msg.isController()) {
@@ -754,20 +1130,25 @@ void OpenAmProphetVsProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             const int val = msg.getControllerValue();
             if (cc == 120 || cc == 123) {
                 heldNotes_.fill(false);
-                board_.setSustainPedal(false);
-                const uint8_t rawCc[3] = { static_cast<uint8_t>(0xB0 | ((ch - 1) & 0x0F)),
-                                           static_cast<uint8_t>(cc), 0 };
+                const uint8_t rawCc[3] = { static_cast<uint8_t>(0xB0u | chNib), static_cast<uint8_t>(cc), 0u };
                 board_.sendMidiIn(rawCc, 3);
                 continue;
             }
-            if (!chMatches) continue;
+            if (!chMatches)
+                continue;
             if (cc == 121) {
+                // Reset All Controllers: zero UI mirrors & forward cleanly via MIDI In (zero ADC clobber).
                 midiCc_.clearPerformance();
                 pitchWheel_ = 0.0f;
                 modWheel_ = 0.0f;
-                board_.setPitchWheel(0.0f);
-                board_.setModWheel(0.0f);
-                board_.setSustainPedal(false);
+                pressure_ = 0.0f;
+                const uint8_t resetSeq[12] = {
+                    static_cast<uint8_t>(0xB0u | chNib), 121u, 0u,
+                    static_cast<uint8_t>(0xB0u | chNib),   1u, 0u,
+                    static_cast<uint8_t>(0xB0u | chNib),  64u, 0u,
+                    static_cast<uint8_t>(0xE0u | chNib),   0u, 64u
+                };
+                board_.sendMidiIn(resetSeq, sizeof(resetSeq));
                 continue;
             }
             if (midiCc_.applyCc(cc, val)) {
@@ -775,11 +1156,18 @@ void OpenAmProphetVsProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                 continue;
             }
             if (cc == 1) {
+                // Mirror CC 1 to UI display only; never double-drive ADC alongside sendMidiIn().
                 modWheel_ = static_cast<float>(val) / 127.0f;
-                board_.setModWheel(modWheel_);
-            } else if (cc == 64) {
-                const bool down = (val >= 64) != rt.sustainInverted;
-                board_.setSustainPedal(down);
+                const uint8_t rawMod[3] = { static_cast<uint8_t>(0xB0u | chNib), 1u, static_cast<uint8_t>(val & 0x7F) };
+                board_.sendMidiIn(rawMod, 3);
+                continue;
+            }
+            if (cc == 64) {
+                // OS r1.2 $503E treats any CC 64 in 1..127 as sustain ON; never double-drive pedal bit.
+                const bool down = (val >= 1) != rt.sustainInverted;
+                const uint8_t rawSus[3] = { static_cast<uint8_t>(0xB0u | chNib), 64u, static_cast<uint8_t>(down ? 127u : 0u) };
+                board_.sendMidiIn(rawSus, 3);
+                continue;
             }
             const uint8_t* raw = msg.getRawData();
             if (msg.getRawDataSize() > 0)
@@ -794,68 +1182,80 @@ void OpenAmProphetVsProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             continue;
         }
 
-        if (!chMatches) continue;
+        if (!chMatches)
+            continue;
 
         if (msg.isNoteOn()) {
             const int note = suite::applyScaleLock(msg.getNoteNumber(), rt.scaleLockRoot,
                                                    static_cast<suite::ScaleLockType>(rt.scaleLockType));
             const int vel = suite::shapeVelocity127(msg.getVelocity(), rt.velocityCurve);
             heldNotes_[static_cast<size_t>(note & 127)] = true;
-            const uint8_t raw[3] = { static_cast<uint8_t>(0x90 | ((ch - 1) & 0x0F)),
+            const uint8_t raw[3] = { static_cast<uint8_t>(0x90u | chNib),
                                      static_cast<uint8_t>(note & 0x7F),
                                      static_cast<uint8_t>(vel & 0x7F) };
             board_.sendMidiIn(raw, 3);
-        } else if (msg.isNoteOff()) {
+            continue;
+        }
+        if (msg.isNoteOff()) {
             const int note = suite::applyScaleLock(msg.getNoteNumber(), rt.scaleLockRoot,
                                                    static_cast<suite::ScaleLockType>(rt.scaleLockType));
             heldNotes_[static_cast<size_t>(note & 127)] = false;
-            const uint8_t raw[3] = { static_cast<uint8_t>(0x80 | ((ch - 1) & 0x0F)),
-                                     static_cast<uint8_t>(note & 0x7F), 0 };
+            const uint8_t raw[3] = { static_cast<uint8_t>(0x80u | chNib),
+                                     static_cast<uint8_t>(note & 0x7F), 0u };
             board_.sendMidiIn(raw, 3);
-        } else if (msg.isPitchWheel()) {
+            continue;
+        }
+        if (msg.isPitchWheel()) {
+            // Forward 14-bit Pitch Bend solely through MIDI In + UI mirror (no 8-bit ADC clobber).
             pitchWheel_ = (static_cast<float>(msg.getPitchWheelValue()) - 8192.0f) / 8192.0f;
-            board_.setPitchWheel(pitchWheel_);
             const uint8_t* raw = msg.getRawData();
             if (msg.getRawDataSize() > 0)
                 board_.sendMidiIn(raw, static_cast<size_t>(msg.getRawDataSize()));
-        } else if (msg.isChannelPressure()) {
+            continue;
+        }
+        if (msg.isChannelPressure()) {
             pressure_ = suite::shapeCurve01(static_cast<float>(msg.getChannelPressureValue()) / 127.0f,
                                             rt.aftertouchCurve);
-            board_.setPressure(pressure_);
-            const uint8_t raw[2] = { static_cast<uint8_t>(0xD0 | ((ch - 1) & 0x0F)),
+            const uint8_t raw[2] = { static_cast<uint8_t>(0xD0u | chNib),
                                      static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(pressure_ * 127.0f)), 0, 127)) };
             board_.sendMidiIn(raw, 2);
-        } else if (msg.isProgramChange()) {
+            continue;
+        }
+        if (msg.isProgramChange()) {
             if (!rt.ignoreProgramChange) {
+                const auto locked = captureLockedSynthParamsLocked();
                 midiCc_.clearPerformance();
-                const uint8_t* raw = msg.getRawData();
-                if (msg.getRawDataSize() > 0)
-                    board_.sendMidiIn(raw, static_cast<size_t>(msg.getRawDataSize()));
+                const int prog = std::clamp(msg.getProgramChangeNumber(), 0, 99);
+                if (board_.romLoaded()) {
+                    const uint8_t* raw = msg.getRawData();
+                    if (msg.getRawDataSize() > 0)
+                        board_.sendMidiIn(raw, static_cast<size_t>(msg.getRawDataSize()));
+                }
+                if (!board_.romLoaded())
+                    board_.selectProgramNoRom(prog, board_.ledCart());
+                restoreLockedSynthParamsLocked(locked);
                 patchDirty_.store(false, std::memory_order_relaxed);
             }
-        } else {
-            const uint8_t* raw = msg.getRawData();
-            if (msg.getRawDataSize() > 0)
-                board_.sendMidiIn(raw, static_cast<size_t>(msg.getRawDataSize()));
+            continue;
         }
+        const uint8_t* raw = msg.getRawData();
+        if (msg.getRawDataSize() > 0)
+            board_.sendMidiIn(raw, static_cast<size_t>(msg.getRawDataSize()));
     }
 
     if (rendered < numSamples)
         engine_.renderBlock(board_, outL + rendered, outR + rendered, numSamples - rendered);
 
-    // Master output gain + selectable safety limiter
     safetyLimiter_.setMasterVolumeDb(rt.masterVolumeDb);
     safetyLimiter_.setMode(static_cast<suite::SafetyLimiter::Mode>(rt.limiterMode));
     safetyLimiter_.setCeilingDb(rt.limiterCeilingDb);
     safetyLimiter_.process(outL, outR, numSamples);
 
-    // Zero-allocation streaming MIDI Out framing (preserves SysEx, clock, and channel messages!)
     midiMessages.clear();
     uint8_t txByte = 0;
     while (board_.popMidiOutByte(txByte))
         midiOutFramer_.pushByteToMidiBuffer(txByte, 0, midiMessages);
 
-    // Standalone metronome & WAV quick-recorder tap
     auto& bridge = suite::StandaloneAudioBridge::instance();
     bridge.mixMetronomeIfEnabled(outL, outR, numSamples, sampleRate_);
     const float* tapPtrs[2] = { outL, outR };
@@ -876,17 +1276,35 @@ void OpenAmProphetVsProcessor::updateSnapshotLocked() {
     copyStr(s.romStatus, romStatus_);
     s.audioUnmuted = board_.audioUnmuted();
     s.currentProgram = board_.currentProgram();
-    copyStr(s.programName, board_.getCurrentProgramName());
+    const std::string progName = board_.getCurrentProgramName();
+    copyStr(s.programName, progName);
     s.segLeft = board_.sevenSegLeftDigit();
     s.segRight = board_.sevenSegRightDigit();
+    s.activeBankIdx = activeBankIdx_;
+    s.activeCartBankIdx = activeCartBankIdx_;
 
-    board_.lcd().getRawLines(s.lcdLine0, s.lcdLine1);
-    s.lcdCgram = board_.lcd().cgram();
-    copyStr(s.lcdAscii0, board_.lcd().getLineAscii(0));
-    copyStr(s.lcdAscii1, board_.lcd().getLineAscii(1));
-    s.lcdCursorOn = board_.lcd().cursorOn();
-    s.lcdCursorRow = board_.lcd().cursorRow();
-    s.lcdCursorCol = board_.lcd().cursorCol();
+    if (board_.romLoaded()) {
+        board_.lcd().getRawLines(s.lcdLine0, s.lcdLine1);
+        s.lcdCgram = board_.lcd().cgram();
+        copyStr(s.lcdAscii0, board_.lcd().getLineAscii(0));
+        copyStr(s.lcdAscii1, board_.lcd().getLineAscii(1));
+        s.lcdCursorOn = board_.lcd().cursorOn();
+        s.lcdCursorRow = board_.lcd().cursorRow();
+        s.lcdCursorCol = board_.lcd().cursorCol();
+    }
+    if (!board_.romLoaded()) {
+        char l0[32]{};
+        char l1[32]{};
+        std::snprintf(l0, sizeof(l0), "%s%02d  %-8.8s", board_.ledCart() ? "C" : " ", s.currentProgram, progName.c_str());
+        std::snprintf(l1, sizeof(l1), "CUT %02d  RES %02d  ",
+                      static_cast<int>(board_.workRamByte(0xC00C)),
+                      static_cast<int>(board_.workRamByte(0xC00D)));
+        copyAsciiToLcd(s.lcdLine0, l0);
+        copyAsciiToLcd(s.lcdLine1, l1);
+        copyStr(s.lcdAscii0, l0);
+        copyStr(s.lcdAscii1, l1);
+    }
+    s.lcdBacklightOn = board_.lcdBacklightOn();
 
     s.ledSplit    = board_.ledSplit();
     s.ledDouble   = board_.ledDouble();
@@ -898,7 +1316,6 @@ void OpenAmProphetVsProcessor::updateSnapshotLocked() {
     s.ledArpOn    = board_.ledArpOn();
     s.ledCompare  = board_.ledCompare();
     s.ledWaveform = board_.ledWaveform();
-    s.ledMidi     = board_.midiLedOn();
 
     s.joyX = joyX_;
     s.joyY = joyY_;
@@ -910,29 +1327,34 @@ void OpenAmProphetVsProcessor::updateSnapshotLocked() {
     s.pressure = pressure_;
     s.authenticDac = authenticDac_;
 
+    s.editRam = board_.captureEditBuffer();
+    const auto& specs = pvsparams::allParams();
+    for (size_t i = 0; i < specs.size(); ++i)
+        s.paramValues[i] = pvsparams::readParamFromWorkRam(specs[i], s.editRam.data());
+
     for (int o = 0; o < 4; ++o) {
-        s.oscWave[static_cast<size_t>(o)]   = board_.workRamByte(static_cast<uint16_t>(0xC000 + o)) & 0x7F;
-        s.oscCoarse[static_cast<size_t>(o)] = board_.workRamByte(static_cast<uint16_t>(0xC004 + o));
-        s.oscFine[static_cast<size_t>(o)]   = board_.workRamByte(static_cast<uint16_t>(0xC008 + o));
+        s.oscWave[static_cast<size_t>(o)]   = s.paramValues[static_cast<size_t>(o)];
+        s.oscCoarse[static_cast<size_t>(o)] = s.paramValues[static_cast<size_t>(4 + o)];
+        s.oscFine[static_cast<size_t>(o)]   = s.paramValues[static_cast<size_t>(8 + o)];
         std::array<int16_t, 128> w12{};
         board_.getWaveformSamples(s.oscWave[static_cast<size_t>(o)], w12);
         for (int k = 0; k < 128; ++k)
             s.cornerWaves[static_cast<size_t>(o)][static_cast<size_t>(k)] = static_cast<float>(w12[static_cast<size_t>(k)]) * (1.0f / 2048.0f);
     }
-    s.cutoff       = board_.workRamByte(0xC00C);
-    s.resonance    = board_.workRamByte(0xC00D);
-    s.filterEnvAmt = board_.workRamByte(0xC00E);
-    s.lfo1Rate     = board_.workRamByte(0xC011);
-    s.lfo2Rate     = board_.workRamByte(0xC012);
-    s.kbMode       = board_.workRamByte(0xC03B);
-    s.unisonDetune = board_.workRamByte(0xC040);
-    s.glideAmount  = board_.workRamByte(0xC041);
-    s.chorusRate   = board_.workRamByte(0xC043);
-    s.chorusDepth  = board_.workRamByte(0xC044);
+    s.cutoff       = s.getParamValue(pvsparams::ParamId::FilterCutoff);
+    s.resonance    = s.getParamValue(pvsparams::ParamId::FilterRes);
+    s.filterEnvAmt = s.getParamValue(pvsparams::ParamId::FilterEnvAmt);
+    s.lfo1Rate     = s.getParamValue(pvsparams::ParamId::Lfo1Rate);
+    s.lfo2Rate     = s.getParamValue(pvsparams::ParamId::Lfo2Rate);
+    s.kbMode       = s.getParamValue(pvsparams::ParamId::KbMode);
+    s.unisonDetune = s.getParamValue(pvsparams::ParamId::UnisonDetune);
+    s.glideAmount  = s.getParamValue(pvsparams::ParamId::Glide);
+    s.chorusRate   = s.getParamValue(pvsparams::ParamId::ChorusRate);
+    s.chorusDepth  = s.getParamValue(pvsparams::ParamId::ChorusDepth);
 
     for (int pt = 0; pt < 5; ++pt) {
-        const int8_t mx = static_cast<int8_t>(board_.workRamByte(static_cast<uint16_t>(0xC02F + pt)));
-        const int8_t my = static_cast<int8_t>(board_.workRamByte(static_cast<uint16_t>(0xC034 + pt)));
+        const int mx = s.getParamValue(static_cast<pvsparams::ParamId>(static_cast<int>(pvsparams::ParamId::MixX0) + pt));
+        const int my = s.getParamValue(static_cast<pvsparams::ParamId>(static_cast<int>(pvsparams::ParamId::MixY0) + pt));
         s.mixEnvX[static_cast<size_t>(pt)] = std::clamp(static_cast<float>(mx) / 63.0f, -1.0f, 1.0f);
         s.mixEnvY[static_cast<size_t>(pt)] = std::clamp(static_cast<float>(my) / 63.0f, -1.0f, 1.0f);
     }
@@ -998,54 +1420,74 @@ void OpenAmProphetVsProcessor::uiSetJoystick(float x, float y, bool notifyHost) 
     const float cy = std::clamp(y, -1.0f, 1.0f);
     enqueueCmd({ UiCmd::Type::Joystick, 0, 0, cx, cy });
     if (notifyHost) {
-        if (auto* p = apvts_.getParameter("joyX")) p->setValueNotifyingHost(p->convertTo0to1(cx));
-        if (auto* p = apvts_.getParameter("joyY")) p->setValueNotifyingHost(p->convertTo0to1(cy));
+        setParamSilently(apvts_, "joyX", cx);
+        setParamSilently(apvts_, "joyY", cy);
     }
+    auto snap = snapshotBuf_.read();
+    snap.joyX = cx;
+    snap.joyY = cy;
+    snapshotBuf_.publish(snap);
     lastSession_.markDirty();
 }
 
 void OpenAmProphetVsProcessor::uiSetPitchWheel(float bipolar) {
-    enqueueCmd({ UiCmd::Type::PitchWheel, 0, 0, std::clamp(bipolar, -1.0f, 1.0f), 0.0f });
+    const float v = std::clamp(bipolar, -1.0f, 1.0f);
+    enqueueCmd({ UiCmd::Type::PitchWheel, 0, 0, v, 0.0f });
+    auto snap = snapshotBuf_.read();
+    snap.pitchWheel = v;
+    snapshotBuf_.publish(snap);
 }
 
 void OpenAmProphetVsProcessor::uiSetModWheel(float unipolar, bool notifyHost) {
     const float v = std::clamp(unipolar, 0.0f, 1.0f);
     enqueueCmd({ UiCmd::Type::ModWheel, 0, 0, v, 0.0f });
-    if (notifyHost) {
-        if (auto* p = apvts_.getParameter("modWheel")) p->setValueNotifyingHost(v);
-    }
+    if (notifyHost)
+        setParamSilently(apvts_, "modWheel", v);
+    auto snap = snapshotBuf_.read();
+    snap.modWheel = v;
+    snapshotBuf_.publish(snap);
     lastSession_.markDirty();
 }
 
 void OpenAmProphetVsProcessor::uiSetDataSlider(float unipolar, bool notifyHost) {
     const float v = std::clamp(unipolar, 0.0f, 1.0f);
     enqueueCmd({ UiCmd::Type::DataSlider, 0, 0, v, 0.0f });
-    if (notifyHost) {
-        if (auto* p = apvts_.getParameter("dataSlider")) p->setValueNotifyingHost(v);
-    }
+    if (notifyHost)
+        setParamSilently(apvts_, "dataSlider", v);
+    auto snap = snapshotBuf_.read();
+    snap.dataSlider = v;
+    snapshotBuf_.publish(snap);
     lastSession_.markDirty();
 }
 
 void OpenAmProphetVsProcessor::uiSetMasterVolume(float unipolar, bool notifyHost) {
     const float v = std::clamp(unipolar, 0.0f, 1.0f);
     enqueueCmd({ UiCmd::Type::MasterVol, 0, 0, v, 0.0f });
-    if (notifyHost) {
-        if (auto* p = apvts_.getParameter("masterVol")) p->setValueNotifyingHost(v);
-    }
+    if (notifyHost)
+        setParamSilently(apvts_, "masterVol", v);
+    auto snap = snapshotBuf_.read();
+    snap.masterVol = v;
+    snapshotBuf_.publish(snap);
     lastSession_.markDirty();
 }
 
 void OpenAmProphetVsProcessor::uiSetStereoBalance(float bipolar, bool notifyHost) {
     const float v = std::clamp(bipolar, -1.0f, 1.0f);
     enqueueCmd({ UiCmd::Type::StereoBal, 0, 0, v, 0.0f });
-    if (notifyHost) {
-        if (auto* p = apvts_.getParameter("stereoBal")) p->setValueNotifyingHost(p->convertTo0to1(v));
-    }
+    if (notifyHost)
+        setParamSilently(apvts_, "stereoBal", v);
+    auto snap = snapshotBuf_.read();
+    snap.stereoBal = v;
+    snapshotBuf_.publish(snap);
     lastSession_.markDirty();
 }
 
 void OpenAmProphetVsProcessor::uiSetPressure(float unipolar) {
-    enqueueCmd({ UiCmd::Type::Pressure, 0, 0, std::clamp(unipolar, 0.0f, 1.0f), 0.0f });
+    const float v = std::clamp(unipolar, 0.0f, 1.0f);
+    enqueueCmd({ UiCmd::Type::Pressure, 0, 0, v, 0.0f });
+    auto snap = snapshotBuf_.read();
+    snap.pressure = v;
+    snapshotBuf_.publish(snap);
 }
 
 void OpenAmProphetVsProcessor::uiSetSustain(bool down) {
@@ -1054,18 +1496,30 @@ void OpenAmProphetVsProcessor::uiSetSustain(bool down) {
 
 void OpenAmProphetVsProcessor::uiSetAuthenticDac(bool authentic, bool notifyHost) {
     enqueueCmd({ UiCmd::Type::AuthenticDac, authentic ? 1 : 0, 0, 0.0f, 0.0f });
-    if (notifyHost) {
-        if (auto* p = apvts_.getParameter("authenticDac")) p->setValueNotifyingHost(authentic ? 1.0f : 0.0f);
-    }
+    if (notifyHost)
+        setParamSilently(apvts_, "authenticDac", authentic ? 1.0f : 0.0f);
+    auto snap = snapshotBuf_.read();
+    snap.authenticDac = authentic;
+    snapshotBuf_.publish(snap);
     lastSession_.markDirty();
 }
 
 void OpenAmProphetVsProcessor::uiNoteOn(int midiNote, int velocity) {
-    enqueueCmd({ UiCmd::Type::NoteOn, midiNote & 127, std::clamp(velocity, 1, 127), 0.0f, 0.0f });
+    const int n = std::clamp(midiNote, 0, 127);
+    const int v = std::clamp(velocity, 1, 127);
+    lastUiNoteVel_.store(v, std::memory_order_relaxed);
+    enqueueCmd({ UiCmd::Type::NoteOn, n, v, 0.0f, 0.0f });
+    auto snap = snapshotBuf_.read();
+    snap.heldNotes[static_cast<size_t>(n)] = true;
+    snapshotBuf_.publish(snap);
 }
 
 void OpenAmProphetVsProcessor::uiNoteOff(int midiNote) {
-    enqueueCmd({ UiCmd::Type::NoteOff, midiNote & 127, 0, 0.0f, 0.0f });
+    const int n = std::clamp(midiNote, 0, 127);
+    enqueueCmd({ UiCmd::Type::NoteOff, n, 0, 0.0f, 0.0f });
+    auto snap = snapshotBuf_.read();
+    snap.heldNotes[static_cast<size_t>(n)] = false;
+    snapshotBuf_.publish(snap);
 }
 
 void OpenAmProphetVsProcessor::uiSelectProgram(int prog0to99) {
@@ -1077,24 +1531,73 @@ void OpenAmProphetVsProcessor::uiSelectProgram(int prog0to99) {
     lastSession_.markDirty();
 }
 
+void OpenAmProphetVsProcessor::uiSetCartridgeActive(bool cart) {
+    enqueueCmd({ UiCmd::Type::SetCartMode, cart ? 1 : 0, 0, 0.0f, 0.0f });
+    lastSession_.markDirty();
+}
+
 void OpenAmProphetVsProcessor::uiPanicAllNotesOff() {
     enqueueCmd({ UiCmd::Type::Panic, 0, 0, 0.0f, 0.0f });
+    auto snap = snapshotBuf_.read();
+    snap.heldNotes.fill(false);
+    snap.pitchWheel = 0.0f;
+    snapshotBuf_.publish(snap);
 }
 
 void OpenAmProphetVsProcessor::uiSetMixEnvPoint(int ptIdx, float nx, float ny) {
-    enqueueCmd({ UiCmd::Type::SetMixEnvPoint, std::clamp(ptIdx, 0, 4), 0,
-                 std::clamp(nx, -1.0f, 1.0f), std::clamp(ny, -1.0f, 1.0f) });
-    patchDirty_.store(true, std::memory_order_relaxed);
-    lastSession_.markDirty();
+    const int pt = std::clamp(ptIdx, 0, 4);
+    const float cx = std::clamp(nx, -1.0f, 1.0f);
+    const float cy = std::clamp(ny, -1.0f, 1.0f);
+    const int mx = std::clamp(static_cast<int>(std::lround(cx * 63.0f)), -64, 63);
+    const int my = std::clamp(static_cast<int>(std::lround(cy * 63.0f)), -64, 63);
+    uiSetSynthParam(static_cast<pvsparams::ParamId>(static_cast<int>(pvsparams::ParamId::MixX0) + pt), mx, true);
+    uiSetSynthParam(static_cast<pvsparams::ParamId>(static_cast<int>(pvsparams::ParamId::MixY0) + pt), my, true);
 }
 
 void OpenAmProphetVsProcessor::uiSetOscWave(int oscIdx, int waveNum) {
     const int o = std::clamp(oscIdx, 0, 3);
-    const int w = std::clamp(waveNum, 0, 127);
-    enqueueCmd({ UiCmd::Type::SetOscWave, o, w, 0.0f, 0.0f });
-    static constexpr const char* kOscIds[4] = { "oscWaveA", "oscWaveB", "oscWaveC", "oscWaveD" };
-    if (auto* p = apvts_.getParameter(kOscIds[o]))
-        p->setValueNotifyingHost(p->convertTo0to1(static_cast<float>(w)));
+    uiSetSynthParam(static_cast<pvsparams::ParamId>(o), std::clamp(waveNum, 0, 127), true);
+}
+
+void OpenAmProphetVsProcessor::uiSetSynthParam(pvsparams::ParamId id, int rawVal, bool notifyHost) {
+    const auto& s = pvsparams::spec(id);
+    const int clamped = pvsparams::clampParam(s, rawVal);
+    enqueueCmd({ UiCmd::Type::SetSynthParam, static_cast<int>(id), clamped, 0.0f, 0.0f });
+    if (notifyHost)
+        setParamSilently(apvts_, s.apvtsId, static_cast<float>(clamped));
+
+    // Mirror immediately into snapshot so timerCallback never snaps back when audio is paused.
+    auto snap = snapshotBuf_.read();
+    snap.paramValues[static_cast<size_t>(id)] = clamped;
+    pvsparams::writeParamToWorkRam(s, snap.editRam.data(), clamped);
+    if (static_cast<int>(id) >= 0 && static_cast<int>(id) <= 3) {
+        const size_t o = static_cast<size_t>(id);
+        snap.oscWave[o] = clamped;
+        std::array<int16_t, 128> w12{};
+        {
+            std::unique_lock<std::mutex> lock(hwMutex_, std::try_to_lock);
+            if (lock.owns_lock())
+                board_.getWaveformSamples(clamped, w12);
+        }
+        for (int k = 0; k < 128; ++k)
+            snap.cornerWaves[o][static_cast<size_t>(k)] = static_cast<float>(w12[static_cast<size_t>(k)]) * (1.0f / 2048.0f);
+    }
+    if (id == pvsparams::ParamId::FilterCutoff) snap.cutoff = clamped;
+    if (id == pvsparams::ParamId::FilterRes) snap.resonance = clamped;
+    if (id == pvsparams::ParamId::FilterEnvAmt) snap.filterEnvAmt = clamped;
+    if (id == pvsparams::ParamId::Lfo1Rate) snap.lfo1Rate = clamped;
+    if (id == pvsparams::ParamId::Lfo2Rate) snap.lfo2Rate = clamped;
+    if (id == pvsparams::ParamId::ChorusRate) snap.chorusRate = clamped;
+    if (id == pvsparams::ParamId::ChorusDepth) snap.chorusDepth = clamped;
+    if (id == pvsparams::ParamId::Glide) snap.glideAmount = clamped;
+    if (id == pvsparams::ParamId::UnisonDetune) snap.unisonDetune = clamped;
+    if (id == pvsparams::ParamId::KbMode) snap.kbMode = clamped;
+    if (id >= pvsparams::ParamId::MixX0 && id <= pvsparams::ParamId::MixX4)
+        snap.mixEnvX[static_cast<size_t>(static_cast<int>(id) - static_cast<int>(pvsparams::ParamId::MixX0))] = std::clamp(float(clamped) / 63.0f, -1.0f, 1.0f);
+    if (id >= pvsparams::ParamId::MixY0 && id <= pvsparams::ParamId::MixY4)
+        snap.mixEnvY[static_cast<size_t>(static_cast<int>(id) - static_cast<int>(pvsparams::ParamId::MixY0))] = std::clamp(float(clamped) / 63.0f, -1.0f, 1.0f);
+    snapshotBuf_.publish(snap);
+
     patchDirty_.store(true, std::memory_order_relaxed);
     lastSession_.markDirty();
 }
@@ -1135,6 +1638,7 @@ juce::ValueTree OpenAmProphetVsProcessor::capturePatchStateTree() {
     drainUiCommandsLocked();
     juce::ValueTree root("OpenAMProphetVSPatch");
     root.setProperty("program", board_.currentProgram(), nullptr);
+    root.setProperty("inCartridgeMode", board_.ledCart(), nullptr);
     root.setProperty("joyX", joyX_, nullptr);
     root.setProperty("joyY", joyY_, nullptr);
     root.setProperty("modWheel", modWheel_, nullptr);
@@ -1149,11 +1653,12 @@ juce::ValueTree OpenAmProphetVsProcessor::capturePatchStateTree() {
 }
 
 void OpenAmProphetVsProcessor::applyPatchStateTree(const juce::ValueTree& tree) {
-    if (!tree.isValid()) return;
+    if (!tree.isValid())
+        return;
     std::lock_guard<std::mutex> lock(hwMutex_);
-    if (auto apvtsTree = tree.getChildWithName(apvts_.state.getType()); apvtsTree.isValid()) {
+    const auto locked = captureLockedSynthParamsLocked();
+    if (auto apvtsTree = tree.getChildWithName(apvts_.state.getType()); apvtsTree.isValid())
         apvts_.replaceState(apvtsTree.createCopy());
-    }
     joyX_ = static_cast<float>(tree.getProperty("joyX", 0.0));
     joyY_ = static_cast<float>(tree.getProperty("joyY", 0.0));
     modWheel_ = static_cast<float>(tree.getProperty("modWheel", 0.0));
@@ -1167,6 +1672,9 @@ void OpenAmProphetVsProcessor::applyPatchStateTree(const juce::ValueTree& tree) 
     board_.setMasterVolume(masterVol_);
     board_.setStereoBalance(stereoBal_);
     engine_.setAuthenticDacMode(authenticDac_);
+    const bool cart = static_cast<bool>(tree.getProperty("inCartridgeMode", false));
+    if (!board_.romLoaded())
+        board_.setCartModeNoRom(cart);
     const int prog = std::clamp(static_cast<int>(tree.getProperty("program", 0)), 0, 99);
     board_.selectProgram(prog);
     currentProgramAtomic_.store(prog, std::memory_order_relaxed);
@@ -1175,6 +1683,7 @@ void OpenAmProphetVsProcessor::applyPatchStateTree(const juce::ValueTree& tree) 
         std::memcpy(buf.data(), eb->getData(), 116);
         board_.restoreEditBuffer(buf);
     }
+    restoreLockedSynthParamsLocked(locked);
     syncBoardEditBufferToApvtsLocked();
     updateSnapshotLocked();
 }
@@ -1184,8 +1693,12 @@ void OpenAmProphetVsProcessor::getStateInformation(juce::MemoryBlock& destData) 
     drainUiCommandsLocked();
 
     juce::ValueTree root("OpenAMProphetVSState");
-    root.setProperty("version", 2, nullptr);
+    root.setProperty("version", 3, nullptr);
     root.setProperty("program", board_.currentProgram(), nullptr);
+    root.setProperty("inCartridgeMode", board_.ledCart(), nullptr);
+    root.setProperty("activeBankIdx", activeBankIdx_, nullptr);
+    root.setProperty("activeCartBankIdx", activeCartBankIdx_, nullptr);
+    root.setProperty("editorExpanded", editorExpanded_.load(std::memory_order_relaxed), nullptr);
     root.setProperty("romPath", loadedRomPath_, nullptr);
     root.setProperty("joyX", joyX_, nullptr);
     root.setProperty("joyY", joyY_, nullptr);
@@ -1216,14 +1729,15 @@ void OpenAmProphetVsProcessor::setStateInformation(const void* data, int sizeInB
     if (lastSession_.shouldIgnoreIncomingState())
         return;
     std::unique_ptr<juce::XmlElement> xml(getXmlFromBinary(data, sizeInBytes));
-    if (!xml) return;
+    if (!xml)
+        return;
     juce::ValueTree root = juce::ValueTree::fromXml(*xml);
-    if (!root.isValid()) return;
+    if (!root.isValid())
+        return;
 
     {
         auto suppressDirty = lastSession_.suppressMarkingDirty();
 
-        // Reload saved ROM path first if it differs from currently loaded ROM
         const juce::String savedRom = root.getProperty("romPath").toString();
         if (savedRom.isNotEmpty() && savedRom != loadedRomPath_) {
             const juce::File romFile(savedRom);
@@ -1233,22 +1747,32 @@ void OpenAmProphetVsProcessor::setStateInformation(const void* data, int sizeInB
             }
         }
 
+        auto hasNonZeroBank = [](const uint8_t* ptr) noexcept {
+            for (size_t i = 0; i < pvs::kProgramBankBytes; ++i) {
+                if (ptr[i] != 0u)
+                    return true;
+            }
+            return false;
+        };
+
         std::lock_guard<std::mutex> lock(hwMutex_);
         if (const auto* mb = root.getProperty("nvram").getBinaryData()) {
-            if (mb->getSize() == pvs::ProphetVsBoard::kNvramSize) {
-                board_.loadNvram(static_cast<const uint8_t*>(mb->getData()), mb->getSize());
+            const auto* bytes = static_cast<const uint8_t*>(mb->getData());
+            if (mb->getSize() == pvs::ProphetVsBoard::kNvramSize && hasNonZeroBank(bytes)) {
+                board_.loadNvram(bytes, mb->getSize());
                 if (board_.romLoaded()) {
                     board_.reset(false);
                     board_.bootToReady();
+                    sendBootEnableMidiParamsLocked();
                 }
             }
         }
         if (const auto* cb = root.getProperty("cartRam").getBinaryData()) {
-            if (cb->getSize() == pvs::ProphetVsBoard::kCartRamSize)
-                board_.loadCartRam(static_cast<const uint8_t*>(cb->getData()), cb->getSize());
+            const auto* bytes = static_cast<const uint8_t*>(cb->getData());
+            if (cb->getSize() == pvs::ProphetVsBoard::kCartRamSize && hasNonZeroBank(bytes))
+                board_.loadCartRam(bytes, cb->getSize());
         }
 
-        // Restore full APVTS if present (v2), else upgrade cleanly from v1 properties
         if (auto apvtsTree = root.getChildWithName(apvts_.state.getType()); apvtsTree.isValid())
             apvts_.replaceState(apvtsTree.createCopy());
 
@@ -1259,6 +1783,10 @@ void OpenAmProphetVsProcessor::setStateInformation(const void* data, int sizeInB
         masterVol_ = static_cast<float>(root.getProperty("masterVol", 0.92));
         stereoBal_ = static_cast<float>(root.getProperty("stereoBal", 0.0));
         authenticDac_ = static_cast<bool>(root.getProperty("authenticDac", true));
+        activeBankIdx_ = std::clamp(static_cast<int>(root.getProperty("activeBankIdx", 0)), 0, static_cast<int>(bundledBanks().size()) - 1);
+        activeCartBankIdx_ = std::clamp(static_cast<int>(root.getProperty("activeCartBankIdx", 1)), 0, static_cast<int>(bundledBanks().size()) - 1);
+        if (root.hasProperty("editorExpanded"))
+            editorExpanded_.store(static_cast<bool>(root.getProperty("editorExpanded")), std::memory_order_relaxed);
 
         board_.setJoystick(joyX_, joyY_);
         board_.setModWheel(modWheel_);
@@ -1267,20 +1795,20 @@ void OpenAmProphetVsProcessor::setStateInformation(const void* data, int sizeInB
         board_.setStereoBalance(stereoBal_);
         engine_.setAuthenticDacMode(authenticDac_);
 
+        const bool cartMode = static_cast<bool>(root.getProperty("inCartridgeMode", false));
+        if (!board_.romLoaded())
+            board_.setCartModeNoRom(cartMode);
         const int prog = std::clamp(static_cast<int>(root.getProperty("program", 0)), 0, 99);
         board_.selectProgram(prog);
         currentProgramAtomic_.store(prog, std::memory_order_relaxed);
 
-        // Restore live unsaved edit buffer AFTER selectProgram so DAW reload keeps exact edits!
         if (const auto* eb = root.getProperty("editBuf").getBinaryData(); eb != nullptr && eb->getSize() == 116) {
             std::array<uint8_t, 116> buf{};
             std::memcpy(buf.data(), eb->getData(), 116);
             board_.restoreEditBuffer(buf);
         }
 
-        // Synchronize APVTS values & all lastApvts* trackers so first processBlock never clobbers!
         syncBoardEditBufferToApvtsLocked();
-
         midiCc_.restoreState(root);
         if (auto abTree = root.getChildWithName("OpenAMAbCompare"); abTree.isValid()) {
             if (auto abXml = abTree.createXml())
@@ -1323,9 +1851,9 @@ void OpenAmProphetVsProcessor::rebuildPatchManagerBanks() {
             rec.bankId = nvBank.id;
             rec.bankIndex = 0;
             rec.slotIndex = i;
-            rec.name = juce::String::formatted("%02d ", i) + juce::String(board_.getProgramName(i)).trim();
-            rec.nativeCategory = "Vector";
-            rec.stdCategory = "Pad";
+            rec.name = juce::String::formatted("%02d ", i) + juce::String(board_.getProgramNameInBank(i, false)).trim();
+            rec.nativeCategory = "Internal";
+            rec.stdCategory = "Vector";
             rec.readOnly = true;
             const size_t off = static_cast<size_t>(i) * 0x52u;
             if (off + 0x52u <= nv.size())
@@ -1336,7 +1864,7 @@ void OpenAmProphetVsProcessor::rebuildPatchManagerBanks() {
 
         suite::BankRecord cartBank;
         cartBank.id = "cartridge";
-        cartBank.name = "Virtual RAM Cartridge";
+        cartBank.name = "Virtual RAM Cartridge (00-99)";
         cartBank.kind = suite::BankKind::Cartridge;
         cartBank.readOnly = false;
         cartBank.originalIndex = 1;
@@ -1347,9 +1875,9 @@ void OpenAmProphetVsProcessor::rebuildPatchManagerBanks() {
             rec.bankId = cartBank.id;
             rec.bankIndex = 1;
             rec.slotIndex = i;
-            rec.name = juce::String::formatted("C%02d Cart Patch", i);
+            rec.name = juce::String::formatted("C%02d ", i) + juce::String(board_.getProgramNameInBank(i, true)).trim();
             rec.nativeCategory = "Cartridge";
-            rec.stdCategory = "Pad";
+            rec.stdCategory = "Vector";
             rec.readOnly = false;
             const size_t off = static_cast<size_t>(i) * 0x52u;
             if (off + 0x52u <= cr.size())
@@ -1368,8 +1896,8 @@ void OpenAmProphetVsProcessor::rebuildPatchManagerBanks() {
         b.originalIndex = idx;
         b.folderPath = folder;
         if (folder.isDirectory()) {
-            auto files = folder.findChildFiles(juce::File::findFiles, false, "*.xml;*.syx;*.fxp");
-            files.sort();
+            auto files = folder.findChildFiles(juce::File::findFiles, false, "*.xml;*.syx;*.mid;*.fxp");
+            sortFilesNaturally(files);
             int slot = 0;
             for (const auto& f : files) {
                 suite::PatchRecord rec;
@@ -1379,7 +1907,7 @@ void OpenAmProphetVsProcessor::rebuildPatchManagerBanks() {
                 rec.slotIndex = slot++;
                 rec.name = f.getFileNameWithoutExtension();
                 rec.nativeCategory = bankName;
-                rec.stdCategory = "Pad";
+                rec.stdCategory = "Vector";
                 rec.readOnly = false;
                 rec.sourceFile = f;
                 juce::MemoryBlock bytes;
@@ -1394,9 +1922,12 @@ void OpenAmProphetVsProcessor::rebuildPatchManagerBanks() {
     const auto defaultUserDir = userBanksRoot_.getChildFile("User");
     scanFolder("user_default", "User Patches", defaultUserDir, 2);
     if (userBanksRoot_.isDirectory()) {
+        auto subdirs = userBanksRoot_.findChildFiles(juce::File::findDirectories, false);
+        sortFilesNaturally(subdirs);
         int idx = 3;
-        for (const auto& sub : userBanksRoot_.findChildFiles(juce::File::findDirectories, false)) {
-            if (sub.getFileName() == "User") continue;
+        for (const auto& sub : subdirs) {
+            if (sub.getFileName() == "User")
+                continue;
             scanFolder("user_" + sub.getFileName(), sub.getFileName(), sub, idx++);
         }
     }
@@ -1405,25 +1936,29 @@ void OpenAmProphetVsProcessor::rebuildPatchManagerBanks() {
 
 bool OpenAmProphetVsProcessor::loadPatchRecord(const suite::PatchRecord& rec) {
     if (rec.bankId == "nvram") {
+        uiSetCartridgeActive(false);
         uiSelectProgram(rec.slotIndex);
         patchManager_.recordRecent(rec.uri);
         return true;
     }
     if (rec.bankId == "cartridge") {
-        uiTapButton(pvs::ButtonId::CartInt, 35);
+        uiSetCartridgeActive(true);
         uiSelectProgram(rec.slotIndex);
         patchManager_.recordRecent(rec.uri);
         return true;
     }
-    if (!rec.sourceFile.existsAsFile()) return false;
+    if (!rec.sourceFile.existsAsFile())
+        return false;
     const bool ok = importPatchFile(rec.sourceFile);
-    if (ok) patchManager_.recordRecent(rec.uri);
+    if (ok)
+        patchManager_.recordRecent(rec.uri);
     return ok;
 }
 
 bool OpenAmProphetVsProcessor::saveCurrentPatchToUserBank(const juce::String& name, const juce::String& bankId) {
     const auto clean = name.trim().retainCharacters("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _-");
-    if (clean.isEmpty()) return false;
+    if (clean.isEmpty())
+        return false;
     juce::File folder = userBanksRoot_.getChildFile("User");
     for (const auto& b : patchManager_.banks()) {
         if (!b.readOnly && b.id == bankId && b.folderPath != juce::File()) {
@@ -1431,9 +1966,11 @@ bool OpenAmProphetVsProcessor::saveCurrentPatchToUserBank(const juce::String& na
             break;
         }
     }
-    if (!folder.createDirectory()) return false;
+    if (!folder.createDirectory())
+        return false;
     auto xml = capturePatchStateTree().createXml();
-    if (!xml || !xml->writeTo(folder.getChildFile(clean + ".xml"))) return false;
+    if (!xml || !xml->writeTo(folder.getChildFile(clean + ".xml")))
+        return false;
     lastSavedTree_ = capturePatchStateTree();
     patchDirty_.store(false, std::memory_order_relaxed);
     rebuildPatchManagerBanks();
@@ -1450,7 +1987,17 @@ void OpenAmProphetVsProcessor::revertToSavedPatch() {
 }
 
 void OpenAmProphetVsProcessor::initPatch() {
-    uiPressCombo(pvs::ButtonId::Enter, pvs::ButtonId::Key1);
+    // OS r1.2 loc_31C0: Enter + Key0 = Basic Patch (not Key1 which is Basic Mixer Env).
+    if (!board_.romLoaded()) {
+        std::lock_guard<std::mutex> lock(hwMutex_);
+        drainUiCommandsLocked();
+        handleNoRomComboLocked(pvs::ButtonId::Enter, pvs::ButtonId::Key0);
+        updateSnapshotLocked();
+        patchDirty_.store(true, std::memory_order_relaxed);
+        lastSession_.markDirty();
+        return;
+    }
+    uiPressCombo(pvs::ButtonId::Enter, pvs::ButtonId::Key0);
 }
 
 void OpenAmProphetVsProcessor::mutateCurrentPatch(float amount) {
@@ -1459,6 +2006,12 @@ void OpenAmProphetVsProcessor::mutateCurrentPatch(float amount) {
         [this](const juce::String& id) { return midiCc_.isLocked(id); },
         [](const juce::String& id) { return id == "masterVol" || id == "authenticDac"; },
         static_cast<uint32_t>(juce::Time::getHighResolutionTicks()));
+    {
+        std::lock_guard<std::mutex> lock(hwMutex_);
+        drainUiCommandsLocked();
+        syncApvtsToBoardLocked();
+        updateSnapshotLocked();
+    }
     patchDirty_.store(true, std::memory_order_relaxed);
     lastSession_.markDirty();
 }
@@ -1468,7 +2021,8 @@ void OpenAmProphetVsProcessor::copyPatchToClipboard() {
 }
 
 bool OpenAmProphetVsProcessor::pastePatchFromClipboard() {
-    if (!clipboardTree_.isValid()) return false;
+    if (!clipboardTree_.isValid())
+        return false;
     applyPatchStateTree(clipboardTree_);
     patchDirty_.store(true, std::memory_order_relaxed);
     lastSession_.markDirty();
@@ -1476,26 +2030,34 @@ bool OpenAmProphetVsProcessor::pastePatchFromClipboard() {
 }
 
 bool OpenAmProphetVsProcessor::importPatchFile(const juce::File& file) {
-    if (!file.existsAsFile()) return false;
+    if (!file.existsAsFile())
+        return false;
     const auto ext = file.getFileExtension().toLowerCase();
-    if (ext == ".syx") {
+    if (ext == ".syx" || ext == ".mid") {
         juce::String msg;
         return loadSysexFile(file, msg);
     }
     if (ext == ".zip") {
+        juce::String msg;
+        if (loadSysexFile(file, msg))
+            return true;
         const auto dest = userBanksRoot_.getChildFile(file.getFileNameWithoutExtension());
         std::vector<juce::File> extracted;
-        if (!suite::PatchBankManager::extractZipToFolder(file, dest, extracted)) return false;
+        if (!suite::PatchBankManager::extractZipToFolder(file, dest, extracted))
+            return false;
         rebuildPatchManagerBanks();
         return true;
     }
     if (ext == ".fxp") {
         juce::MemoryBlock chunk;
         juce::String nm;
-        if (!suite::PatchBankManager::readFxpChunk(file, nm, chunk)) return false;
+        if (!suite::PatchBankManager::readFxpChunk(file, nm, chunk))
+            return false;
         auto xml = getXmlFromBinary(chunk.getData(), static_cast<int>(chunk.getSize()));
-        if (!xml) xml = juce::XmlDocument::parse(chunk.toString());
-        if (!xml) return false;
+        if (!xml)
+            xml = juce::XmlDocument::parse(chunk.toString());
+        if (!xml)
+            return false;
         applyPatchStateTree(juce::ValueTree::fromXml(*xml));
         lastSavedTree_ = capturePatchStateTree();
         patchDirty_.store(false, std::memory_order_relaxed);
@@ -1513,9 +2075,12 @@ bool OpenAmProphetVsProcessor::importPatchFile(const juce::File& file) {
 bool OpenAmProphetVsProcessor::exportPatchPackZip(const juce::File& destZip) {
     std::vector<juce::File> files;
     for (const auto& b : patchManager_.banks()) {
-        if (b.readOnly) continue;
-        for (const auto& p : b.patches)
-            if (p.sourceFile.existsAsFile()) files.push_back(p.sourceFile);
+        if (b.readOnly)
+            continue;
+        for (const auto& p : b.patches) {
+            if (p.sourceFile.existsAsFile())
+                files.push_back(p.sourceFile);
+        }
     }
     if (patchManager_.databaseFile().existsAsFile())
         files.push_back(patchManager_.databaseFile());
@@ -1536,19 +2101,24 @@ bool OpenAmProphetVsProcessor::exportPatchPackZip(const juce::File& destZip) {
 
 bool OpenAmProphetVsProcessor::createUserPatchBank(const juce::String& name) {
     const auto clean = name.trim().retainCharacters("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _-");
-    if (clean.isEmpty() || !userBanksRoot_.createDirectory()) return false;
-    if (!userBanksRoot_.getChildFile(clean).createDirectory()) return false;
+    if (clean.isEmpty() || !userBanksRoot_.createDirectory())
+        return false;
+    if (!userBanksRoot_.getChildFile(clean).createDirectory())
+        return false;
     rebuildPatchManagerBanks();
     return true;
 }
 
 bool OpenAmProphetVsProcessor::renameUserPatchBank(const juce::String& bankId, const juce::String& newName) {
     const auto clean = newName.trim().retainCharacters("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _-");
-    if (clean.isEmpty() || bankId == "nvram" || bankId == "cartridge" || bankId == "user_default") return false;
+    if (clean.isEmpty() || bankId == "nvram" || bankId == "cartridge" || bankId == "user_default")
+        return false;
     for (const auto& b : patchManager_.banks()) {
-        if (b.id != bankId || b.readOnly || !b.folderPath.isDirectory()) continue;
+        if (b.id != bankId || b.readOnly || !b.folderPath.isDirectory())
+            continue;
         const auto target = b.folderPath.getSiblingFile(clean);
-        if (target.exists() || !b.folderPath.moveFileTo(target)) return false;
+        if (target.exists() || !b.folderPath.moveFileTo(target))
+            return false;
         rebuildPatchManagerBanks();
         return true;
     }
@@ -1556,12 +2126,16 @@ bool OpenAmProphetVsProcessor::renameUserPatchBank(const juce::String& bankId, c
 }
 
 bool OpenAmProphetVsProcessor::duplicateUserPatchBank(const juce::String& bankId) {
-    if (bankId == "nvram" || bankId == "cartridge") return false;
+    if (bankId == "nvram" || bankId == "cartridge")
+        return false;
     for (const auto& b : patchManager_.banks()) {
-        if (b.id != bankId || !b.folderPath.isDirectory()) continue;
-        if (!userBanksRoot_.createDirectory()) return false;
+        if (b.id != bankId || !b.folderPath.isDirectory())
+            continue;
+        if (!userBanksRoot_.createDirectory())
+            return false;
         const auto target = userBanksRoot_.getNonexistentChildFile(b.name + " Copy", "");
-        if (!b.folderPath.copyDirectoryTo(target)) return false;
+        if (!b.folderPath.copyDirectoryTo(target))
+            return false;
         rebuildPatchManagerBanks();
         return true;
     }
@@ -1569,10 +2143,13 @@ bool OpenAmProphetVsProcessor::duplicateUserPatchBank(const juce::String& bankId
 }
 
 bool OpenAmProphetVsProcessor::deleteUserPatchBank(const juce::String& bankId) {
-    if (bankId == "nvram" || bankId == "cartridge" || bankId == "user_default") return false;
+    if (bankId == "nvram" || bankId == "cartridge" || bankId == "user_default")
+        return false;
     for (const auto& b : patchManager_.banks()) {
-        if (b.id != bankId || b.readOnly || !b.folderPath.isDirectory()) continue;
-        if (!b.folderPath.deleteRecursively()) return false;
+        if (b.id != bankId || b.readOnly || !b.folderPath.isDirectory())
+            continue;
+        if (!b.folderPath.deleteRecursively())
+            return false;
         rebuildPatchManagerBanks();
         return true;
     }
@@ -1588,7 +2165,8 @@ juce::MemoryBlock OpenAmProphetVsProcessor::capturePatchStateBlock() {
 }
 
 void OpenAmProphetVsProcessor::applyPatchStateBlock(const juce::MemoryBlock& mb) {
-    if (mb.getSize() == 0) return;
+    if (mb.getSize() == 0)
+        return;
     if (auto xml = getXmlFromBinary(mb.getData(), static_cast<int>(mb.getSize()))) {
         const auto tree = juce::ValueTree::fromXml(*xml);
         if (tree.isValid())
@@ -1598,7 +2176,8 @@ void OpenAmProphetVsProcessor::applyPatchStateBlock(const juce::MemoryBlock& mb)
 
 bool OpenAmProphetVsProcessor::performUndo() {
     juce::MemoryBlock state;
-    if (!undo_.undo(state)) return false;
+    if (!undo_.undo(state))
+        return false;
     applyPatchStateBlock(state);
     lastSession_.markDirty();
     return true;
@@ -1606,7 +2185,8 @@ bool OpenAmProphetVsProcessor::performUndo() {
 
 bool OpenAmProphetVsProcessor::performRedo() {
     juce::MemoryBlock state;
-    if (!undo_.redo(state)) return false;
+    if (!undo_.redo(state))
+        return false;
     applyPatchStateBlock(state);
     lastSession_.markDirty();
     return true;
@@ -1636,8 +2216,8 @@ juce::File OpenAmProphetVsProcessor::renderPreviewWav() {
     {
         std::lock_guard<std::mutex> lock(hwMutex_);
         if (board_.romLoaded()) {
-            const uint8_t on[3] = { 0x90, 60, 100 };
-            const uint8_t off[3] = { 0x80, 60, 0 };
+            const uint8_t on[3] = { 0x90u, 60u, 100u };
+            const uint8_t off[3] = { 0x80u, 60u, 0u };
             board_.sendMidiIn(on, 3);
             engine_.renderBlock(board_, buf.getWritePointer(0), buf.getWritePointer(1), kRate);
             board_.sendMidiIn(off, 3);
@@ -1649,7 +2229,8 @@ juce::File OpenAmProphetVsProcessor::renderPreviewWav() {
     auto file = dir.getNonexistentChildFile("OpenAM-ProphetVS-preview", ".wav", false);
     juce::WavAudioFormat wav;
     std::unique_ptr<juce::OutputStream> os(file.createOutputStream());
-    if (!os) return {};
+    if (!os)
+        return {};
     if (auto writer = wav.createWriterFor(
             os, juce::AudioFormatWriterOptions().withSampleRate(kRate).withNumChannels(2).withBitsPerSample(24))) {
         writer->writeFromAudioSampleBuffer(buf, 0, kFrames);
