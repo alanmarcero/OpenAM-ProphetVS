@@ -1756,6 +1756,13 @@ void OpenAmProphetVsProcessor::setStateInformation(const void* data, int sizeInB
         };
 
         std::lock_guard<std::mutex> lock(hwMutex_);
+        const bool prevLock = extSettings_.rt.lockMasterSection;
+        const float prevMasterDb = extSettings_.rt.masterVolumeDb;
+        const int prevLimiterMode = extSettings_.rt.limiterMode;
+        const float prevCeilingDb = extSettings_.rt.limiterCeilingDb;
+        const auto* masterRaw = apvts_.getRawParameterValue("masterVol");
+        const float prevMasterVol = masterRaw != nullptr ? masterRaw->load() : masterVol_;
+
         if (const auto* mb = root.getProperty("nvram").getBinaryData()) {
             const auto* bytes = static_cast<const uint8_t*>(mb->getData());
             if (mb->getSize() == pvs::ProphetVsBoard::kNvramSize && hasNonZeroBank(bytes)) {
@@ -1780,7 +1787,7 @@ void OpenAmProphetVsProcessor::setStateInformation(const void* data, int sizeInB
         joyY_ = static_cast<float>(root.getProperty("joyY", 0.0));
         modWheel_ = static_cast<float>(root.getProperty("modWheel", 0.0));
         dataSlider_ = static_cast<float>(root.getProperty("dataSlider", 0.5));
-        masterVol_ = static_cast<float>(root.getProperty("masterVol", 0.92));
+        masterVol_ = prevLock ? prevMasterVol : static_cast<float>(root.getProperty("masterVol", 0.92));
         stereoBal_ = static_cast<float>(root.getProperty("stereoBal", 0.0));
         authenticDac_ = static_cast<bool>(root.getProperty("authenticDac", true));
         activeBankIdx_ = std::clamp(static_cast<int>(root.getProperty("activeBankIdx", 0)), 0, static_cast<int>(bundledBanks().size()) - 1);
@@ -1818,6 +1825,12 @@ void OpenAmProphetVsProcessor::setStateInformation(const void* data, int sizeInB
             if (auto extXml = extTree.createXml()) {
                 suite::ExtendedSettings restored;
                 restored.fromXml(extXml.get());
+                if (prevLock) {
+                    restored.rt.lockMasterSection = true;
+                    restored.rt.masterVolumeDb = prevMasterDb;
+                    restored.rt.limiterMode = prevLimiterMode;
+                    restored.rt.limiterCeilingDb = prevCeilingDb;
+                }
                 extSettings_ = restored;
                 rtSettings_.publish(extSettings_.rt);
                 board_.setTurboMidi(extSettings_.rt.turboMidi);
@@ -2227,6 +2240,8 @@ juce::File OpenAmProphetVsProcessor::renderPreviewWav() {
     auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("OpenAM-ProphetVS");
     dir.createDirectory();
     auto file = dir.getNonexistentChildFile("OpenAM-ProphetVS-preview", ".wav", false);
+    if (file.existsAsFile())
+        file.deleteFile();
     juce::WavAudioFormat wav;
     std::unique_ptr<juce::OutputStream> os(file.createOutputStream());
     if (!os)
