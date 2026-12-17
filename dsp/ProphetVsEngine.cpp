@@ -284,8 +284,8 @@ void ProphetVsEngine::renderBlock(ProphetVsBoard& board, float* outL, float* out
         dcX1R_ = yR; dcY1R_ = hpR;
 
         // Gentle analog output bus soft-clipping (prevents hard digital overs on 8-voice unison)
-        float finalL = std::tanh(hpL * 0.95f) * 0.96f;
-        float finalR = std::tanh(hpR * 0.95f) * 0.96f;
+        float finalL = (hpL == 0.0f) ? 0.0f : (VsChorus::fastTanh(hpL * 0.95f) * 0.96f);
+        float finalR = (hpR == 0.0f) ? 0.0f : (VsChorus::fastTanh(hpR * 0.95f) * 0.96f);
 
         outL[i] = finalL;
         outR[i] = finalR;

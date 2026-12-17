@@ -37,6 +37,7 @@ public:
         oneMinusG_ = 1.0;
         k_ = 0.0;
         inComp_ = 1.0;
+        invDenom_ = 1.0;
         panL_ = 0.70710678f;
         panR_ = 0.70710678f;
     }
@@ -64,6 +65,7 @@ public:
         if (std::abs(vcaSmooth_)    < 1e-20f) vcaSmooth_    = 0.0f;
         if (std::abs(panSmooth_)    < 1e-20f) panSmooth_    = 0.0f;
 
+        bool coeffDirty = false;
         if (std::abs(cutoffSmooth_ - cachedCut_) > 1e-6f) {
             cachedCut_ = cutoffSmooth_;
             // CEM3379 exponential cutoff law (~24 Hz to ~18.5 kHz, ~9.59 octaves)
@@ -78,6 +80,7 @@ public:
             G2_ = G_ * G_;
             G3_ = G2_ * G_;
             G4_ = G2_ * G2_;
+            coeffDirty = true;
         }
 
         if (std::abs(resSmooth_ - cachedRes_) > 1e-6f) {
@@ -87,6 +90,17 @@ public:
             double rNorm = std::clamp(static_cast<double>(resSmooth_), 0.0, 1.0);
             k_ = (rNorm > 0.0) ? (4.18 * std::pow(rNorm, 0.88)) : 0.0;
             inComp_ = 1.0 + 0.38 * k_;
+            coeffDirty = true;
+        }
+        if (coeffDirty) {
+            invDenom_ = 1.0 / (1.0 + k_ * G4_);
+        }
+
+        if (vcaSmooth_ == 0.0f && targetVca == 0.0f && inSample == 0.0f && prevIn_ == 0.0
+            && s_[0] == 0.0 && s_[1] == 0.0 && s_[2] == 0.0 && s_[3] == 0.0) {
+            outL = 0.0f;
+            outR = 0.0f;
+            return;
         }
 
         const double G = G_;
@@ -94,7 +108,7 @@ public:
         const double G3 = G3_;
         const double k = k_;
         const double oneMinusG = oneMinusG_;
-        const double invDenom = 1.0 / (1.0 + k * G4_);
+        const double invDenom = invDenom_;
         const double inComp = inComp_;
 
         // 2x oversampled ZDF 4-pole OTA ladder with Curtis differential-pair warmth
@@ -154,7 +168,7 @@ private:
         if (x >= 3.0) return 1.0;
         if (x <= -3.0) return -1.0;
         double x2 = x * x;
-        return std::clamp(x * (27.0 + x2) / (27.0 + 9.0 * x2), -1.0, 1.0);
+        return x * (27.0 + x2) / (27.0 + 9.0 * x2);
     }
 
     double sampleRate_ = 48000.0;
@@ -174,7 +188,7 @@ private:
     float cachedRes_ = -1.0f;
     float cachedPan_ = -1.0f;
     double G_ = 0.0, G2_ = 0.0, G3_ = 0.0, G4_ = 0.0, oneMinusG_ = 1.0;
-    double k_ = 0.0, inComp_ = 1.0;
+    double k_ = 0.0, inComp_ = 1.0, invDenom_ = 1.0;
     float panL_ = 0.70710678f, panR_ = 0.70710678f;
 };
 

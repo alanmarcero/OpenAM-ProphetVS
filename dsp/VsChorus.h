@@ -12,9 +12,22 @@ namespace pvs {
 // ($E400 bits 8 & 9) AND the 68000's live dual Chorus LFO DACs ($E774 & $E776).
 class VsChorus {
 public:
+    static inline float fastTanh(float xf) noexcept {
+        const float a = std::abs(xf);
+        if (a <= 2.2f) {
+            const float x2 = xf * xf;
+            return xf * (135135.0f + x2 * (17325.0f + x2 * (378.0f + x2)))
+                      / (135135.0f + x2 * (62370.0f + x2 * (3150.0f + 28.0f * x2)));
+        }
+        return std::tanh(xf);
+    }
+
     void prepare(double sampleRate) {
         sampleRate_ = std::max(sampleRate, 8000.0);
-        size_t maxSamples = static_cast<size_t>(std::ceil(sampleRate_ * 0.030)) + 16;
+        size_t need = static_cast<size_t>(std::ceil(sampleRate_ * 0.030)) + 16;
+        size_t maxSamples = 64;
+        while (maxSamples < need) maxSamples <<= 1;
+        mask_ = maxSamples - 1;
         bufL_.assign(maxSamples, 0.0f);
         bufR_.assign(maxSamples, 0.0f);
         writePos_ = 0;
@@ -64,8 +77,8 @@ public:
         preR1_ += lpAlpha_ * (inR - preR1_);
         preR2_ += lpAlpha_ * (preR1_ - preR2_);
 
-        float writeL = std::tanh(preL2_ * 0.9f) * (1.0f / 0.9f);
-        float writeR = std::tanh(preR2_ * 0.9f) * (1.0f / 0.9f);
+        float writeL = fastTanh(preL2_ * 0.9f) * (1.0f / 0.9f);
+        float writeR = fastTanh(preR2_ * 0.9f) * (1.0f / 0.9f);
 
         bufL_[writePos_] = writeL;
         bufR_[writePos_] = writeR;
@@ -86,7 +99,7 @@ public:
         flush(postL1_); flush(postL2_); flush(postR1_); flush(postR2_);
         flush(mixLSmooth_); flush(mixRSmooth_);
 
-        if (++writePos_ >= bufL_.size()) writePos_ = 0;
+        writePos_ = (writePos_ + 1) & mask_;
 
         // Classic Sequential wet/dry stereo chorus blend
         outL = inL * (1.0f - 0.25f * mixLSmooth_) + postL2_ * (0.58f * mixLSmooth_);
@@ -96,14 +109,16 @@ public:
 private:
     float readCubic(const std::vector<float>& buf, float delaySamples) const {
         const size_t n = buf.size();
-        float d = std::clamp(delaySamples, 2.0f, static_cast<float>(n - 4));
+        const float fn = static_cast<float>(n);
+        float d = std::clamp(delaySamples, 2.0f, fn - 4.0f);
         float readPos = static_cast<float>(writePos_) - d;
-        while (readPos < 0.0f) readPos += static_cast<float>(n);
-        size_t i1 = static_cast<size_t>(readPos) % n;
-        size_t i0 = (i1 + n - 1) % n;
-        size_t i2 = (i1 + 1) % n;
-        size_t i3 = (i1 + 2) % n;
-        float f = readPos - std::floor(readPos);
+        while (readPos < 0.0f) readPos += fn;
+        const size_t ip = static_cast<size_t>(readPos);
+        const float f = readPos - static_cast<float>(ip);
+        const size_t i1 = ip & mask_;
+        const size_t i0 = (i1 + mask_) & mask_;
+        const size_t i2 = (i1 + 1) & mask_;
+        const size_t i3 = (i1 + 2) & mask_;
 
         float y0 = buf[i0], y1 = buf[i1], y2 = buf[i2], y3 = buf[i3];
         float c0 = y1;
@@ -117,6 +132,7 @@ private:
     std::vector<float> bufL_;
     std::vector<float> bufR_;
     size_t writePos_ = 0;
+    size_t mask_ = 0;
     float lpAlpha_ = 0.5f;
     float cvAlpha_ = 0.01f;
     float relayAlpha_ = 0.002f;
