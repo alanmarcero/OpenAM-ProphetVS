@@ -173,6 +173,41 @@ int main() {
         CHECK(board.cpu().illegalCount == 0, "Zero illegal 68000 instructions");
     }
 
+    // 5. Regression checks: CEM3379 (1-G) stability, overdrive bounds, VsChorus unprepared, renderBlock null
+    {
+        for (double sr : { 44100.0, 48000.0, 96000.0 }) {
+            Cem3379Voice v;
+            v.prepare(sr);
+            float l = 0, r = 0;
+            for (int i = 0; i < 2000; ++i) v.process(0.0f, 58000, 48000, 65535, 32768, l, r);
+            v.process(0.5f, 58000, 48000, 65535, 32768, l, r);
+            float tailPk = 0.0f;
+            for (int i = 0; i < 12000; ++i) {
+                v.process(0.0f, 58000, 48000, 65535, 32768, l, r);
+                if (i > 6000) tailPk = std::max(tailPk, std::abs(l));
+            }
+            CHECK(tailPk < 1e-4f, "CEM3379 must not prematurely self-oscillate at high cutoff with k < 4");
+        }
+
+        Cem3379Voice vExt;
+        vExt.prepare(48000.0);
+        for (int i = 0; i < 4000; ++i) {
+            float l = 0, r = 0;
+            vExt.process((i & 1) ? 100.0f : -100.0f, 65535, 65535, 65535, 32768, l, r);
+            CHECK(std::isfinite(l) && std::isfinite(r) && std::abs(l) < 10.0f, "CEM3379 bounded under extreme overdrive");
+        }
+
+        VsChorus unprep;
+        float uL = 0, uR = 0;
+        unprep.process(0.25f, -0.5f, true, true, 32768, 32768, uL, uR);
+        CHECK(uL == 0.25f && uR == -0.5f, "VsChorus passes dry safely before prepare()");
+
+        ProphetVsBoard dummyBoard;
+        ProphetVsEngine dummyEng;
+        dummyEng.renderBlock(dummyBoard, nullptr, nullptr, 0);
+        dummyEng.renderBlock(dummyBoard, nullptr, nullptr, 64);
+    }
+
     std::printf("PASS: test_vs_circuits — all analog circuit & 68000 integration tests passed!\n");
     return 0;
 }
