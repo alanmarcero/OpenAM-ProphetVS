@@ -135,6 +135,7 @@ public:
 
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
+    void reset() override;
     bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
 
@@ -361,6 +362,9 @@ private:
     std::atomic<int> adcPitchWriteCount_{ 0 };
     std::atomic<int> adcModWriteCount_{ 0 };
     std::array<bool, 128> heldNotes_{};
+    std::array<uint64_t, 16> activeMidiChLo_{};
+    std::array<uint64_t, 16> activeMidiChHi_{};
+    void releaseTrackedMidiNotesLocked(int channelFilter);
 
     suite::SpscRing<UiCmd, 512> uiCmdFifo_;
     mutable suite::TripleBuffer<UiSnapshot> snapshotBuf_;
