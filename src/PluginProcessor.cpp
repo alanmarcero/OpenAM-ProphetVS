@@ -11,9 +11,7 @@
 namespace {
 
 suite::SafetyLimiter::Mode effectiveLimiterMode(const suite::RtSettings& rt) noexcept {
-    if (rt.zeroLatencyMode && rt.limiterMode == static_cast<int>(suite::SafetyLimiter::Mode::Lookahead))
-        return suite::SafetyLimiter::Mode::Brickwall;
-    return static_cast<suite::SafetyLimiter::Mode>(std::clamp(rt.limiterMode, 0, 3));
+    return suite::SafetyLimiter::effectiveMode(rt.limiterMode, rt.zeroLatencyMode);
 }
 
 bool isHighRomName(const juce::String& nameLower) {
@@ -1816,6 +1814,7 @@ void OpenAmProphetVsProcessor::setStateInformation(const void* data, int sizeInB
     if (!root.isValid())
         return;
 
+    int restoredLat = -1;
     {
         auto suppressDirty = lastSession_.suppressMarkingDirty();
 
@@ -1914,8 +1913,10 @@ void OpenAmProphetVsProcessor::setStateInformation(const void* data, int sizeInB
                 }
                 extSettings_ = restored;
                 rtSettings_.publish(extSettings_.rt);
-                safetyLimiter_.setMode(effectiveLimiterMode(extSettings_.rt));
+                const auto mode = effectiveLimiterMode(extSettings_.rt);
+                safetyLimiter_.setMode(mode);
                 board_.setTurboMidi(extSettings_.rt.turboMidi);
+                restoredLat = suite::SafetyLimiter::latencyForMode(mode);
             }
         }
         if (root.hasProperty("editorWidth"))
@@ -1925,7 +1926,8 @@ void OpenAmProphetVsProcessor::setStateInformation(const void* data, int sizeInB
 
         updateSnapshotLocked();
     }
-    setLatencySamples(safetyLimiter_.latencySamples());
+    if (restoredLat >= 0)
+        setLatencySamples(restoredLat);
     lastSavedTree_ = capturePatchStateTree();
     lastSession_.onExternalStateRestored();
 }
