@@ -118,6 +118,7 @@ if(PVS_BUILD_PLUGIN)
         VST3_CATEGORIES Instrument Synth
         AU_MAIN_TYPE kAudioUnitType_MusicDevice
         LV2URI "https://github.com/alanmarcero/OpenAM-ProphetVS"
+        ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon.png"
         MICROPHONE_PERMISSION_ENABLED FALSE)
 
     juce_add_binary_data(PvsFontData
