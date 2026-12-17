@@ -49,18 +49,22 @@ private:
 
     bool authenticDac_ = true;
 
-    // 8 voices x 4 oscillators I-625 phase accumulators (19-bit) & LFSRs
+    // 8 voices x 4 oscillators I-625 phase accumulators (19-bit), LFSRs & 4-sample history
     std::array<std::array<uint32_t, 4>, 8> phase_{};
     std::array<std::array<uint16_t, 4>, 8> lfsr_{};
-    std::array<std::array<float, 4>, 8> oscSamplePrev_{};
-    std::array<std::array<float, 4>, 8> oscSampleCurr_{};
+    std::array<std::array<std::array<float, 4>, 4>, 8> oscHist_{};
+    std::array<std::array<float, 4>, 8> oscBoxcar_{};
+    double invVoiceTicksPerSample_ = 48000.0 / 31250.0;
 
-    // 4x CEM5510 vector mixer gain smoothers + post-DAC 2-pole analog reconstruction LPF per voice
+    // 4x CEM5510 vector mixer gain smoothers + post-DAC reconstruction LPF per voice
     std::array<std::array<float, 4>, 8> mixSmooth_{};
     std::array<float, 8> reconLp1_{};
     std::array<float, 8> reconLp2_{};
+    std::array<float, 8> smoothBqZ1_{};
+    std::array<float, 8> smoothBqZ2_{};
     float mixAlpha_ = 0.01f;
     float reconAlpha_ = 0.65f;
+    float bqB0_ = 1.0f, bqB1_ = 0.0f, bqB2_ = 0.0f, bqA1_ = 0.0f, bqA2_ = 0.0f;
 
     // 8x Curtis CEM3379 analog voice chips
     std::array<Cem3379Voice, 8> cem3379_{};

@@ -44,6 +44,11 @@ public:
                  bool enableL, bool enableR,
                  uint16_t lfoDacL, uint16_t lfoDacR,
                  float& outL, float& outR) {
+        if (bufL_.size() < 4 || bufR_.size() < 4) {
+            outL = inL;
+            outR = inR;
+            return;
+        }
         // Smooth live 68000 chorus LFO CVs ($E774, $E776; 0x8000 = center)
         float targetLfoL = static_cast<float>(lfoDacL) * (1.0f / 65535.0f);
         float targetLfoR = static_cast<float>(lfoDacR) * (1.0f / 65535.0f);
@@ -76,6 +81,10 @@ public:
         postL2_ += lpAlpha_ * (postL1_ - postL2_);
         postR1_ += lpAlpha_ * (tapR - postR1_);
         postR2_ += lpAlpha_ * (postR1_ - postR2_);
+        auto flush = [](float& x) { if (std::abs(x) < 1e-20f) x = 0.0f; };
+        flush(preL1_); flush(preL2_); flush(preR1_); flush(preR2_);
+        flush(postL1_); flush(postL2_); flush(postR1_); flush(postR2_);
+        flush(mixLSmooth_); flush(mixRSmooth_);
 
         if (++writePos_ >= bufL_.size()) writePos_ = 0;
 

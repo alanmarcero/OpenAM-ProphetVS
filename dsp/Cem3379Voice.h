@@ -18,6 +18,8 @@ public:
         osRate_ = sampleRate_ * 2.0;
         // 2.2 ms analog S&H RC de-zipper time constant for 488 Hz DAC refresh
         cvAlpha_ = static_cast<float>(1.0 - std::exp(-1.0 / (0.0022 * sampleRate_)));
+        invOsPi_ = 3.14159265358979323846 / osRate_;
+        maxFc_ = std::min(19500.0, osRate_ * 0.43);
         reset();
     }
 
@@ -28,6 +30,15 @@ public:
         resSmooth_ = 0.0f;
         vcaSmooth_ = 0.0f;
         panSmooth_ = 0.5f;
+        cachedCut_ = -1.0f;
+        cachedRes_ = -1.0f;
+        cachedPan_ = -1.0f;
+        G_ = G2_ = G3_ = G4_ = 0.0;
+        oneMinusG_ = 1.0;
+        k_ = 0.0;
+        inComp_ = 1.0;
+        panL_ = 0.70710678f;
+        panR_ = 0.70710678f;
     }
 
     // Process one mono pre-VCF sample -> stereo (outL, outR) using raw 16-bit DAC words
@@ -48,37 +59,56 @@ public:
         resSmooth_    += cvAlpha_ * (targetRes - resSmooth_);
         vcaSmooth_    += cvAlpha_ * (targetVca - vcaSmooth_);
         panSmooth_    += cvAlpha_ * (targetPan - panSmooth_);
+        if (std::abs(cutoffSmooth_) < 1e-20f) cutoffSmooth_ = 0.0f;
+        if (std::abs(resSmooth_)    < 1e-20f) resSmooth_    = 0.0f;
+        if (std::abs(vcaSmooth_)    < 1e-20f) vcaSmooth_    = 0.0f;
+        if (std::abs(panSmooth_)    < 1e-20f) panSmooth_    = 0.0f;
 
-        // CEM3379 exponential cutoff law (~24 Hz to ~18.5 kHz, ~9.6 octaves)
-        double fc = 24.0 * std::pow(770.0, static_cast<double>(cutoffSmooth_));
-        fc = std::clamp(fc, 18.0, std::min(19500.0, osRate_ * 0.43));
+        if (std::abs(cutoffSmooth_ - cachedCut_) > 1e-6f) {
+            cachedCut_ = cutoffSmooth_;
+            // CEM3379 exponential cutoff law (~24 Hz to ~18.5 kHz, ~9.59 octaves)
+            constexpr double kLog2_770 = 9.588714635962403;
+            double fc = 24.0 * std::exp2(static_cast<double>(cutoffSmooth_) * kLog2_770);
+            fc = std::clamp(fc, 18.0, maxFc_);
 
-        constexpr double kPi = 3.14159265358979323846;
-        double g = std::tan(kPi * fc / osRate_);
-        double G = g / (1.0 + g);
-        double G2 = G * G;
-        double G3 = G2 * G;
-        double G4 = G2 * G2;
+            double x = fc * invOsPi_;
+            double g = (x < 0.35) ? (x * (15.0 - x * x) / (15.0 - 6.0 * x * x)) : std::tan(x);
+            G_ = g / (1.0 + g);
+            oneMinusG_ = 1.0 - G_;
+            G2_ = G_ * G_;
+            G3_ = G2_ * G_;
+            G4_ = G2_ * G2_;
+        }
 
-        // Resonance feedback k (0 .. 3.98 -> crisp musical self-oscillation near Res=99)
-        // Slight shaped curve matches CEM3379 Pin 9 exponential control feel
-        double rNorm = static_cast<double>(resSmooth_);
-        double k = 3.98 * std::pow(rNorm, 0.88);
+        if (std::abs(resSmooth_ - cachedRes_) > 1e-6f) {
+            cachedRes_ = resSmooth_;
+            // Resonance feedback k (0 .. 4.18 -> clean self-oscillation above 4.0 near Res=99,
+            // unconditionally stable below 4.0).
+            double rNorm = std::clamp(static_cast<double>(resSmooth_), 0.0, 1.0);
+            k_ = (rNorm > 0.0) ? (4.18 * std::pow(rNorm, 0.88)) : 0.0;
+            inComp_ = 1.0 + 0.38 * k_;
+        }
+
+        const double G = G_;
+        const double G2 = G2_;
+        const double G3 = G3_;
+        const double k = k_;
+        const double oneMinusG = oneMinusG_;
+        const double invDenom = 1.0 / (1.0 + k * G4_);
+        const double inComp = inComp_;
 
         // 2x oversampled ZDF 4-pole OTA ladder with Curtis differential-pair warmth
-        double in0 = 0.5 * (prevIn_ + static_cast<double>(inSample));
         double in1 = static_cast<double>(inSample);
+        double in0 = 0.5 * (prevIn_ + in1);
         prevIn_ = in1;
 
-        double y = 0.0;
+        double ySum = 0.0;
         for (int sub = 0; sub < 2; ++sub) {
             double x = (sub == 0) ? in0 : in1;
-            // True Curtis CEM3379 differential-pair OTA saturation:
-            // tanh operates on the OTA input differential voltage (v_in - v_cap),
-            // preserving exact 1.0000 unity DC gain & sample-rate invariance!
-            double S = G3 * s_[0] + G2 * s_[1] + G * s_[2] + s_[3];
+            // Exact zero-input TPT 4-pole ladder response includes (1 - G) factor.
+            double S = (G3 * s_[0] + G2 * s_[1] + G * s_[2] + s_[3]) * oneMinusG;
             // Partial passband bass compensation (~38% like classic CEM3379 tuning)
-            double u = (x * (1.0 + 0.38 * k) - k * S) / (1.0 + k * G4);
+            double u = (x * inComp - k * S) * invDenom;
             u = fastTanh(u * 0.90) * (1.0 / 0.90);
 
             // 4 cascaded TPT 1-pole OTA integrators with differential OTA soft limiting
@@ -88,6 +118,7 @@ public:
                 double v = satDiff * G;
                 double out = v + state;
                 state = out + v;
+                if (std::abs(state) < 1e-24) state = 0.0;
                 return out;
             };
 
@@ -95,17 +126,23 @@ public:
             double y1 = otaStage(y0, s_[1]);
             double y2 = otaStage(y1, s_[2]);
             double y3 = otaStage(y2, s_[3]);
-            y = y3;
+            ySum += y3;
         }
+        double y = 0.5 * ySum;
 
         // CEM3379 VCA (linear-to-slightly-curved OTA gain)
         float vcaOut = static_cast<float>(y) * vcaSmooth_;
 
-        // CEM3379 Voltage-Controlled Stereo Pan (equal-power law, 0=Left, 0.5=Center, 1=Right)
-        constexpr float kHalfPi = 1.57079632679f;
-        float theta = std::clamp(panSmooth_, 0.0f, 1.0f) * kHalfPi;
-        outL = vcaOut * std::cos(theta);
-        outR = vcaOut * std::sin(theta);
+        if (std::abs(panSmooth_ - cachedPan_) > 1e-6f) {
+            cachedPan_ = panSmooth_;
+            // CEM3379 Voltage-Controlled Stereo Pan (equal-power law, 0=Left, 0.5=Center, 1=Right)
+            constexpr float kHalfPi = 1.57079632679f;
+            float theta = std::clamp(panSmooth_, 0.0f, 1.0f) * kHalfPi;
+            panL_ = std::cos(theta);
+            panR_ = std::sin(theta);
+        }
+        outL = vcaOut * panL_;
+        outR = vcaOut * panR_;
     }
 
     float currentVca() const { return vcaSmooth_; }
@@ -114,14 +151,16 @@ public:
 
 private:
     static inline double fastTanh(double x) {
-        if (x > 3.5) return 1.0;
-        if (x < -3.5) return -1.0;
+        if (x >= 3.0) return 1.0;
+        if (x <= -3.0) return -1.0;
         double x2 = x * x;
-        return x * (27.0 + x2) / (27.0 + 9.0 * x2);
+        return std::clamp(x * (27.0 + x2) / (27.0 + 9.0 * x2), -1.0, 1.0);
     }
 
     double sampleRate_ = 48000.0;
     double osRate_ = 96000.0;
+    double invOsPi_ = 3.14159265358979323846 / 96000.0;
+    double maxFc_ = 19500.0;
     float cvAlpha_ = 0.01f;
 
     double s_[4]{};
@@ -130,6 +169,13 @@ private:
     float resSmooth_ = 0.0f;
     float vcaSmooth_ = 0.0f;
     float panSmooth_ = 0.5f;
+
+    float cachedCut_ = -1.0f;
+    float cachedRes_ = -1.0f;
+    float cachedPan_ = -1.0f;
+    double G_ = 0.0, G2_ = 0.0, G3_ = 0.0, G4_ = 0.0, oneMinusG_ = 1.0;
+    double k_ = 0.0, inComp_ = 1.0;
+    float panL_ = 0.70710678f, panR_ = 0.70710678f;
 };
 
 } // namespace pvs
