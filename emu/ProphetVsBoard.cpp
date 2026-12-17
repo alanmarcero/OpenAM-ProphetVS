@@ -159,8 +159,9 @@ void ProphetVsBoard::updateIrqLine() {
     cpu_.setIrqLevel(lvl);
 }
 
-void ProphetVsBoard::stepCycles(int cpuCycles) {
-    if (!romLoaded_) return;
+int ProphetVsBoard::stepCycles(int cpuCycles) {
+    if (!romLoaded_) return 0;
+    int totalExecuted = 0;
     int remaining = cpuCycles;
     while (remaining > 0) {
         int slice = std::min(remaining, 256);
@@ -186,8 +187,10 @@ void ProphetVsBoard::stepCycles(int cpuCycles) {
                 }
             }
         }
+        totalExecuted += executed;
         remaining -= executed;
     }
+    return totalExecuted;
 }
 
 void ProphetVsBoard::setButtonHeld(ButtonId btn, bool held) {

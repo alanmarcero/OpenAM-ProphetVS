@@ -148,8 +148,8 @@ void ProphetVsEngine::renderBlock(ProphetVsBoard& board, float* outL, float* out
             cpuCycleAccum_ += cpuCyclesPerSample_ * static_cast<double>(subLen);
             int toRun = static_cast<int>(cpuCycleAccum_);
             if (toRun > 0) {
-                board.stepCycles(toRun);
-                cpuCycleAccum_ -= static_cast<double>(toRun);
+                int ran = board.stepCycles(toRun);
+                cpuCycleAccum_ -= static_cast<double>(ran);
             }
         }
 
