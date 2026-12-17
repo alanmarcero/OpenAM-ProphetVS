@@ -5,10 +5,7 @@ name: build
 
 on:
   push:
-    branches: [main]
     tags: ['v*']
-  pull_request:
-    types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
     inputs:
       mac_runner:
@@ -21,8 +18,6 @@ on:
       release_tag:
         description: Target release tag (e.g. v2.0.0)
         default: ''
-  release:
-    types: [published]
 
 permissions:
   contents: write
