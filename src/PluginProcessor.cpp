@@ -704,6 +704,53 @@ void OpenAmProphetVsProcessor::prepareToPlay(double sampleRate, int /*samplesPer
 
 void OpenAmProphetVsProcessor::releaseResources() {}
 
+void OpenAmProphetVsProcessor::releaseTrackedMidiNotesLocked(int channelFilter) {
+    const int chStart = (channelFilter >= 0 && channelFilter < 16) ? channelFilter : 0;
+    const int chEnd   = (channelFilter >= 0 && channelFilter < 16) ? channelFilter : 15;
+    for (int ch = chStart; ch <= chEnd; ++ch) {
+        const auto idx = static_cast<size_t>(ch);
+        const uint64_t lo = activeMidiChLo_[idx];
+        const uint64_t hi = activeMidiChHi_[idx];
+        activeMidiChLo_[idx] = 0;
+        activeMidiChHi_[idx] = 0;
+        if (channelFilter < 0 && lo == 0 && hi == 0 && ch != 0) continue;
+        const uint8_t susOff[3] = { static_cast<uint8_t>(0xB0u | ch), 64u, 0u };
+        board_.sendMidiIn(susOff, 3);
+        for (int n = 0; n < 64; ++n) {
+            if ((lo >> n) & 1ULL) {
+                const uint8_t off[3] = { static_cast<uint8_t>(0x80u | ch), static_cast<uint8_t>(n), 0u };
+                board_.sendMidiIn(off, 3);
+            }
+            if ((hi >> n) & 1ULL) {
+                const uint8_t off[3] = { static_cast<uint8_t>(0x80u | ch), static_cast<uint8_t>(n + 64), 0u };
+                board_.sendMidiIn(off, 3);
+            }
+        }
+    }
+    uint64_t anyLo = 0, anyHi = 0;
+    for (size_t c = 0; c < 16; ++c) { anyLo |= activeMidiChLo_[c]; anyHi |= activeMidiChHi_[c]; }
+    for (size_t n = 0; n < 64; ++n) {
+        heldNotes_[n] = ((anyLo >> n) & 1ULL) != 0;
+        heldNotes_[n + 64] = ((anyHi >> n) & 1ULL) != 0;
+    }
+}
+
+void OpenAmProphetVsProcessor::reset() {
+    std::lock_guard<std::mutex> lock(hwMutex_);
+    for (int n = 0; n < 128; ++n) {
+        if (heldNotes_[static_cast<size_t>(n)])
+            board_.keyboardNoteOff(n);
+    }
+    releaseTrackedMidiNotesLocked(-1);
+    board_.setSustainPedal(false);
+    const uint8_t cc120[3] = { 0xB0u, 120u, 0u };
+    const uint8_t cc123[3] = { 0xB0u, 123u, 0u };
+    board_.sendMidiIn(cc120, 3);
+    board_.sendMidiIn(cc123, 3);
+    midiOutFramer_.reset();
+    safetyLimiter_.reset();
+}
+
 bool OpenAmProphetVsProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
     if (layouts.getMainInputChannelSet() != juce::AudioChannelSet::disabled())
         return false;
@@ -943,6 +990,7 @@ void OpenAmProphetVsProcessor::drainUiCommandsLocked() {
                         heldNotes_[static_cast<size_t>(n)] = false;
                     }
                 }
+                releaseTrackedMidiNotesLocked(-1);
                 pitchWheel_ = 0.0f;
                 board_.setPitchWheel(0.0f);
                 board_.setSustainPedal(false);
@@ -1129,7 +1177,11 @@ void OpenAmProphetVsProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             const int cc = msg.getControllerNumber();
             const int val = msg.getControllerValue();
             if (cc == 120 || cc == 123) {
-                heldNotes_.fill(false);
+                releaseTrackedMidiNotesLocked(static_cast<int>(chNib));
+                if (cc == 120) {
+                    board_.setSustainPedal(false);
+                    safetyLimiter_.reset();
+                }
                 const uint8_t rawCc[3] = { static_cast<uint8_t>(0xB0u | chNib), static_cast<uint8_t>(cc), 0u };
                 board_.sendMidiIn(rawCc, 3);
                 continue;
@@ -1190,6 +1242,14 @@ void OpenAmProphetVsProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                                                    static_cast<suite::ScaleLockType>(rt.scaleLockType));
             const int vel = suite::shapeVelocity127(msg.getVelocity(), rt.velocityCurve);
             heldNotes_[static_cast<size_t>(note & 127)] = true;
+            const int n7 = note & 0x7F;
+            if (vel > 0) {
+                if (n7 < 64) activeMidiChLo_[chNib] |= (1ULL << n7);
+                else         activeMidiChHi_[chNib] |= (1ULL << (n7 - 64));
+            } else {
+                if (n7 < 64) activeMidiChLo_[chNib] &= ~(1ULL << n7);
+                else         activeMidiChHi_[chNib] &= ~(1ULL << (n7 - 64));
+            }
             const uint8_t raw[3] = { static_cast<uint8_t>(0x90u | chNib),
                                      static_cast<uint8_t>(note & 0x7F),
                                      static_cast<uint8_t>(vel & 0x7F) };
@@ -1199,7 +1259,10 @@ void OpenAmProphetVsProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         if (msg.isNoteOff()) {
             const int note = suite::applyScaleLock(msg.getNoteNumber(), rt.scaleLockRoot,
                                                    static_cast<suite::ScaleLockType>(rt.scaleLockType));
-            heldNotes_[static_cast<size_t>(note & 127)] = false;
+            const int n7 = note & 0x7F;
+            if (n7 < 64) activeMidiChLo_[chNib] &= ~(1ULL << n7);
+            else         activeMidiChHi_[chNib] &= ~(1ULL << (n7 - 64));
+            heldNotes_[static_cast<size_t>(n7)] = false;
             const uint8_t raw[3] = { static_cast<uint8_t>(0x80u | chNib),
                                      static_cast<uint8_t>(note & 0x7F), 0u };
             board_.sendMidiIn(raw, 3);
