@@ -137,8 +137,8 @@ public:
     void reset(bool initFactoryIfInvalid = true);
     void bootToReady(int maxCycles = 12000000);
 
-    // Advance the 8 MHz 68000 + timers + ACIA + button holds by `cpuCycles` cycles.
-    void stepCycles(int cpuCycles);
+    // Advance the 8 MHz 68000 + timers + ACIA + button holds by at least `cpuCycles` cycles; returns actual executed.
+    int stepCycles(int cpuCycles);
 
     // Front-panel & performance controls
     void setButtonHeld(ButtonId btn, bool held);
