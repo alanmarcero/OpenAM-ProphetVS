@@ -10,6 +10,12 @@
 
 namespace {
 
+suite::SafetyLimiter::Mode effectiveLimiterMode(const suite::RtSettings& rt) noexcept {
+    if (rt.zeroLatencyMode && rt.limiterMode == static_cast<int>(suite::SafetyLimiter::Mode::Lookahead))
+        return suite::SafetyLimiter::Mode::Brickwall;
+    return static_cast<suite::SafetyLimiter::Mode>(std::clamp(rt.limiterMode, 0, 3));
+}
+
 bool isHighRomName(const juce::String& nameLower) {
     return nameLower.contains("most") || nameLower.contains("high") || nameLower.contains("msb")
         || nameLower.contains("even") || nameLower.contains("u23") || nameLower.contains("_h");
@@ -693,13 +699,19 @@ suite::HardwareRomInfo OpenAmProphetVsProcessor::buildHardwareRomInfo() const {
 }
 
 void OpenAmProphetVsProcessor::prepareToPlay(double sampleRate, int /*samplesPerBlock*/) {
-    std::lock_guard<std::mutex> lock(hwMutex_);
-    sampleRate_ = std::max(8000.0, sampleRate);
-    engine_.prepare(sampleRate_);
-    safetyLimiter_.prepare(sampleRate_);
-    midiOutFramer_.reset();
-    midiClockPhase_ = 0.0;
-    hostWasPlaying_ = false;
+    int latency = 0;
+    {
+        std::lock_guard<std::mutex> lock(hwMutex_);
+        sampleRate_ = std::max(8000.0, sampleRate);
+        engine_.prepare(sampleRate_);
+        safetyLimiter_.prepare(sampleRate_);
+        safetyLimiter_.setMode(effectiveLimiterMode(extSettings_.rt));
+        latency = safetyLimiter_.latencySamples();
+        midiOutFramer_.reset();
+        midiClockPhase_ = 0.0;
+        hostWasPlaying_ = false;
+    }
+    setLatencySamples(latency);
 }
 
 void OpenAmProphetVsProcessor::releaseResources() {}
@@ -1310,7 +1322,7 @@ void OpenAmProphetVsProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         engine_.renderBlock(board_, outL + rendered, outR + rendered, numSamples - rendered);
 
     safetyLimiter_.setMasterVolumeDb(rt.masterVolumeDb);
-    safetyLimiter_.setMode(static_cast<suite::SafetyLimiter::Mode>(rt.limiterMode));
+    safetyLimiter_.setMode(effectiveLimiterMode(rt));
     safetyLimiter_.setCeilingDb(rt.limiterCeilingDb);
     safetyLimiter_.process(outL, outR, numSamples);
 
@@ -1692,6 +1704,8 @@ void OpenAmProphetVsProcessor::changeProgramName(int, const juce::String&) {}
 void OpenAmProphetVsProcessor::applyExtendedSettings(const suite::ExtendedSettings& next) {
     extSettings_ = next;
     rtSettings_.publish(extSettings_.rt);
+    safetyLimiter_.setMode(effectiveLimiterMode(extSettings_.rt));
+    setLatencySamples(safetyLimiter_.latencySamples());
     updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
     lastSession_.markDirty();
 }
@@ -1900,6 +1914,7 @@ void OpenAmProphetVsProcessor::setStateInformation(const void* data, int sizeInB
                 }
                 extSettings_ = restored;
                 rtSettings_.publish(extSettings_.rt);
+                safetyLimiter_.setMode(effectiveLimiterMode(extSettings_.rt));
                 board_.setTurboMidi(extSettings_.rt.turboMidi);
             }
         }
@@ -1910,6 +1925,7 @@ void OpenAmProphetVsProcessor::setStateInformation(const void* data, int sizeInB
 
         updateSnapshotLocked();
     }
+    setLatencySamples(safetyLimiter_.latencySamples());
     lastSavedTree_ = capturePatchStateTree();
     lastSession_.onExternalStateRestored();
 }
