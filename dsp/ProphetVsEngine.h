@@ -29,6 +29,15 @@ public:
     void setAuthenticDacMode(bool authentic) { authenticDac_ = authentic; }
     bool authenticDacMode() const { return authenticDac_; }
 
+    struct BiquadCoeffs {
+        float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
+    };
+
+    // Pure helpers for I-625 noise stepping and post-CEM5510 Butterworth reconstruction LPF.
+    static uint16_t advanceNoiseLfsr(uint16_t state) noexcept;
+    static BiquadCoeffs makeButterworthLpf(double fc, double sampleRate) noexcept;
+    static float processReconBiquad(const BiquadCoeffs& c, float x, float& z1, float& z2) noexcept;
+
     // Live audio telemetry for UI oscilloscope & voice meters
     const std::array<float, 8>& voiceLevels() const { return voiceLevels_; }
     float outputPeakL() const { return peakL_; }
@@ -56,15 +65,13 @@ private:
     std::array<std::array<float, 4>, 8> oscBoxcar_{};
     double invVoiceTicksPerSample_ = 48000.0 / 31250.0;
 
-    // 4x CEM5510 vector mixer gain smoothers + post-DAC reconstruction LPF per voice
+    // 4x CEM5510 vector mixer gain smoothers + post-DAC Butterworth reconstruction LPF per voice
     std::array<std::array<float, 4>, 8> mixSmooth_{};
-    std::array<float, 8> reconLp1_{};
-    std::array<float, 8> reconLp2_{};
     std::array<float, 8> smoothBqZ1_{};
     std::array<float, 8> smoothBqZ2_{};
     float mixAlpha_ = 0.01f;
-    float reconAlpha_ = 0.65f;
-    float bqB0_ = 1.0f, bqB1_ = 0.0f, bqB2_ = 0.0f, bqA1_ = 0.0f, bqA2_ = 0.0f;
+    BiquadCoeffs reconBq_{};
+    BiquadCoeffs smoothBq_{};
 
     // 8x Curtis CEM3379 analog voice chips
     std::array<Cem3379Voice, 8> cem3379_{};
