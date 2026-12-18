@@ -53,6 +53,51 @@ void sortFilesNaturally(juce::Array<juce::File>& files) {
     });
 }
 
+void drainMidiRxAndStep(pvs::ProphetVsBoard& board, int settleCycles) {
+    if (!board.romLoaded())
+        return;
+    int guard = 0;
+    while (board.pendingMidiRxCount() > 0 && guard < 40000) {
+        board.stepCycles(4096);
+        ++guard;
+    }
+    if (settleCycles > 0)
+        board.stepCycles(settleCycles);
+}
+
+void selectProgramAndRestoreEditBuffer(pvs::ProphetVsBoard& board, int prog, const juce::var& editBufProp) {
+    board.selectProgram(prog);
+    // Drain the queued Program Change and let OS r1.2 $3CA8 finish unpacking NVRAM/Cart
+    // into $C000..$C073 before overlaying the saved edit buffer.
+    drainMidiRxAndStep(board, 800000);
+    const auto* eb = editBufProp.getBinaryData();
+    if (eb == nullptr || eb->getSize() != 116)
+        return;
+    std::array<uint8_t, 116> buf{};
+    std::memcpy(buf.data(), eb->getData(), 116);
+    if (board.romLoaded()) {
+        // Re-send NRPNs for fields differing from stored NVRAM so I-625 waves, relays,
+        // and voice DACs match the restored edit buffer immediately.
+        const auto loadedBuf = board.captureEditBuffer();
+        const uint8_t ch = board.nvram()[0x3813] & 0x0Fu;
+        bool sentAny = false;
+        for (const auto& s : pvsparams::allParams()) {
+            if (s.stockNrpnNoOp)
+                continue;
+            const int want = pvsparams::readParamFromWorkRam(s, buf.data());
+            const int have = pvsparams::readParamFromWorkRam(s, loadedBuf.data());
+            if (want == have)
+                continue;
+            const auto nrpn = pvsparams::encodeNrpnMessage(s, want, ch);
+            board.sendMidiIn(nrpn.data(), nrpn.size());
+            sentAny = true;
+        }
+        if (sentAny)
+            drainMidiRxAndStep(board, 400000);
+    }
+    board.restoreEditBuffer(buf);
+}
+
 } // namespace
 
 const std::vector<OpenAmProphetVsProcessor::BundledBankDescriptor>& OpenAmProphetVsProcessor::bundledBanks() {
@@ -1755,13 +1800,8 @@ void OpenAmProphetVsProcessor::applyPatchStateTree(const juce::ValueTree& tree) 
     if (!board_.romLoaded())
         board_.setCartModeNoRom(cart);
     const int prog = std::clamp(static_cast<int>(tree.getProperty("program", 0)), 0, 99);
-    board_.selectProgram(prog);
+    selectProgramAndRestoreEditBuffer(board_, prog, tree.getProperty("editBuf"));
     currentProgramAtomic_.store(prog, std::memory_order_relaxed);
-    if (const auto* eb = tree.getProperty("editBuf").getBinaryData(); eb != nullptr && eb->getSize() == 116) {
-        std::array<uint8_t, 116> buf{};
-        std::memcpy(buf.data(), eb->getData(), 116);
-        board_.restoreEditBuffer(buf);
-    }
     restoreLockedSynthParamsLocked(locked);
     syncBoardEditBufferToApvtsLocked();
     updateSnapshotLocked();
@@ -1886,14 +1926,8 @@ void OpenAmProphetVsProcessor::setStateInformation(const void* data, int sizeInB
         if (!board_.romLoaded())
             board_.setCartModeNoRom(cartMode);
         const int prog = std::clamp(static_cast<int>(root.getProperty("program", 0)), 0, 99);
-        board_.selectProgram(prog);
+        selectProgramAndRestoreEditBuffer(board_, prog, root.getProperty("editBuf"));
         currentProgramAtomic_.store(prog, std::memory_order_relaxed);
-
-        if (const auto* eb = root.getProperty("editBuf").getBinaryData(); eb != nullptr && eb->getSize() == 116) {
-            std::array<uint8_t, 116> buf{};
-            std::memcpy(buf.data(), eb->getData(), 116);
-            board_.restoreEditBuffer(buf);
-        }
 
         syncBoardEditBufferToApvtsLocked();
         midiCc_.restoreState(root);

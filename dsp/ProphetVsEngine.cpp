@@ -16,6 +16,41 @@ ProphetVsEngine::ProphetVsEngine() {
     prepare(48000.0);
 }
 
+uint16_t ProphetVsEngine::advanceNoiseLfsr(uint16_t state) noexcept {
+    // Advance 13 bits/sample (gcd(13, 65535) == 1) to eliminate 12-bit overlap while keeping full period.
+    uint16_t l = state;
+    for (int bit = 0; bit < 13; ++bit)
+        l = static_cast<uint16_t>((l >> 1) ^ (-(l & 1u) & 0xB400u));
+    return l;
+}
+
+ProphetVsEngine::BiquadCoeffs ProphetVsEngine::makeButterworthLpf(double fc, double sampleRate) noexcept {
+    constexpr double kPi = 3.14159265358979323846;
+    const double safeSr = std::max(sampleRate, 8000.0);
+    const double safeFc = std::clamp(fc, 1.0, safeSr * 0.49);
+    const double w0 = 2.0 * kPi * safeFc / safeSr;
+    const double cw = std::cos(w0);
+    const double sw = std::sin(w0);
+    const double alpha = sw * 0.7071067811865475;
+    const double invA0 = 1.0 / (1.0 + alpha);
+    BiquadCoeffs c;
+    c.b0 = static_cast<float>(((1.0 - cw) * 0.5) * invA0);
+    c.b1 = static_cast<float>((1.0 - cw) * invA0);
+    c.b2 = c.b0;
+    c.a1 = static_cast<float>((-2.0 * cw) * invA0);
+    c.a2 = static_cast<float>((1.0 - alpha) * invA0);
+    return c;
+}
+
+float ProphetVsEngine::processReconBiquad(const BiquadCoeffs& c, float x, float& z1, float& z2) noexcept {
+    const float y = c.b0 * x + z1;
+    z1 = c.b1 * x - c.a1 * y + z2;
+    z2 = c.b2 * x - c.a2 * y;
+    if (std::abs(z1) < 1e-20f) z1 = 0.0f;
+    if (std::abs(z2) < 1e-20f) z2 = 0.0f;
+    return y;
+}
+
 void ProphetVsEngine::prepare(double sampleRate) {
     sampleRate_ = std::max(sampleRate, 8000.0);
     cpuCyclesPerSample_ = ProphetVsBoard::kCpuClockHz / sampleRate_;
@@ -24,23 +59,9 @@ void ProphetVsEngine::prepare(double sampleRate) {
 
     constexpr double kPi = 3.14159265358979323846;
     mixAlpha_ = static_cast<float>(1.0 - std::exp(-1.0 / (0.0022 * sampleRate_)));
-    // ~13.8 kHz post-CEM5510 2-pole analog reconstruction filter (smooths 31.25 kHz imaging)
-    double reconFc = std::min(13800.0, sampleRate_ * 0.42);
-    reconAlpha_ = static_cast<float>(1.0 - std::exp(-2.0 * kPi * reconFc / sampleRate_));
-    // 2-pole Butterworth reconstruction LPF for interpolated (!authenticDac) 31.25 kHz readout
-    {
-        double fc = std::min(14500.0, sampleRate_ * 0.42);
-        double w0 = 2.0 * kPi * fc / sampleRate_;
-        double cw = std::cos(w0);
-        double sw = std::sin(w0);
-        double alpha = sw * 0.7071067811865475;
-        double invA0 = 1.0 / (1.0 + alpha);
-        bqB0_ = static_cast<float>(((1.0 - cw) * 0.5) * invA0);
-        bqB1_ = static_cast<float>((1.0 - cw) * invA0);
-        bqB2_ = bqB0_;
-        bqA1_ = static_cast<float>((-2.0 * cw) * invA0);
-        bqA2_ = static_cast<float>((1.0 - alpha) * invA0);
-    }
+    // Bilinear 2-pole Butterworth post-CEM5510 reconstruction LPFs (hold -3 dB corner across host rates)
+    reconBq_ = makeButterworthLpf(std::min(13800.0, sampleRate_ * 0.42), sampleRate_);
+    smoothBq_ = makeButterworthLpf(std::min(14500.0, sampleRate_ * 0.42), sampleRate_);
     // 8 Hz output DC blocker
     dcCoeff_ = static_cast<float>(std::exp(-2.0 * kPi * 8.0 / sampleRate_));
 
@@ -59,8 +80,6 @@ void ProphetVsEngine::resetAudio() {
             oscBoxcar_[v][o] = 0.0f;
             mixSmooth_[v][o] = 0.25f;
         }
-        reconLp1_[v] = 0.0f;
-        reconLp2_[v] = 0.0f;
         smoothBqZ1_[v] = 0.0f;
         smoothBqZ2_[v] = 0.0f;
         cem3379_[v].reset();
@@ -95,8 +114,7 @@ void ProphetVsEngine::stepI625Clock(const ProphetVsBoard& board) {
             float nextSample = 0.0f;
             if (vreg.ctrl & 0x0008u) {
                 // Bit 3 = Noise mode (Wave #127 -> 16-bit Galois LFSR digital noise)
-                uint16_t l = lfsr_[v][o];
-                l = static_cast<uint16_t>((l >> 1) ^ (-(l & 1u) & 0xB400u));
+                uint16_t l = advanceNoiseLfsr(lfsr_[v][o]);
                 lfsr_[v][o] = l;
                 int16_t s12 = static_cast<int16_t>(static_cast<int>(l & 0x0FFFu) - 2048);
                 nextSample = static_cast<float>(s12) * kInv2048;
@@ -137,6 +155,8 @@ void ProphetVsEngine::renderBlock(ProphetVsBoard& board, float* outL, float* out
     float blkPeakL = 0.0f;
     float blkPeakR = 0.0f;
     std::array<float, 8> blkVoicePeak{};
+
+    const BiquadCoeffs& reconBq = authenticDac_ ? reconBq_ : smoothBq_;
 
     // Sub-block CPU stepping every 16 audio samples (~0.33 ms @ 48 kHz, well below the
     // 2.05 ms 68000 audio engine tick) for low overhead + ultra-tight timing!
@@ -224,21 +244,8 @@ void ProphetVsEngine::renderBlock(ProphetVsBoard& board, float* outL, float* out
                 mixed += oscVal * mixSmooth_[v][o];
             }
 
-            // Post-CEM5510 reconstruction LPF
-            if (authenticDac_) {
-                reconLp1_[v] += reconAlpha_ * (mixed - reconLp1_[v]);
-                reconLp2_[v] += reconAlpha_ * (reconLp1_[v] - reconLp2_[v]);
-                if (std::abs(reconLp1_[v]) < 1e-20f) reconLp1_[v] = 0.0f;
-                if (std::abs(reconLp2_[v]) < 1e-20f) reconLp2_[v] = 0.0f;
-                mixed = reconLp2_[v];
-            } else {
-                float y = bqB0_ * mixed + smoothBqZ1_[v];
-                smoothBqZ1_[v] = bqB1_ * mixed - bqA1_ * y + smoothBqZ2_[v];
-                smoothBqZ2_[v] = bqB2_ * mixed - bqA2_ * y;
-                if (std::abs(smoothBqZ1_[v]) < 1e-20f) smoothBqZ1_[v] = 0.0f;
-                if (std::abs(smoothBqZ2_[v]) < 1e-20f) smoothBqZ2_[v] = 0.0f;
-                mixed = y;
-            }
+            // Post-CEM5510 2-pole Butterworth reconstruction LPF
+            mixed = processReconBiquad(reconBq, mixed, smoothBqZ1_[v], smoothBqZ2_[v]);
 
             // Curtis CEM3379 4-pole analog VCF + VCA + Stereo Pan
             uint16_t resCv = (v < 4) ? dac.resLeft : dac.resRight;
@@ -263,9 +270,10 @@ void ProphetVsEngine::renderBlock(ProphetVsBoard& board, float* outL, float* out
                         chL, chR);
 
         // Master Stereo Volume + Balance + Audio Mute Relay ($E778, $E77A, $E400 bit 2)
-        // Note: 68000's auto-gain curve ($0E4C..$0EC6) outputs ~0..0x7FFF in $E778/$E77A
-        float targetMasterL = std::min(1.6f, static_cast<float>(dac.masterVolL) * (1.0f / 22000.0f));
-        float targetMasterR = std::min(1.6f, static_cast<float>(dac.masterVolR) * (1.0f / 22000.0f));
+        // OS r1.2 auto-gain + balance ($0E4C..$0EC6) writes 0x0000..0xFFFE into $E778/$E77A
+        // (up to 2x center / +6.02 dB on hard pan).
+        float targetMasterL = static_cast<float>(dac.masterVolL) * (1.0f / 22000.0f);
+        float targetMasterR = static_cast<float>(dac.masterVolR) * (1.0f / 22000.0f);
         float targetMute    = board.audioUnmuted() ? 1.0f : 0.0f;
 
         masterLSmooth_ += mixAlpha_ * (targetMasterL - masterLSmooth_);
