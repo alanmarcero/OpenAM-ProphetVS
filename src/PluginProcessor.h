@@ -244,6 +244,7 @@ public:
     bool isButtonHeldForTesting(pvs::ButtonId btn) const;
     int adcPitchCallsForTesting() const noexcept { return adcPitchWriteCount_.load(std::memory_order_relaxed); }
     int adcModCallsForTesting() const noexcept { return adcModWriteCount_.load(std::memory_order_relaxed); }
+    std::unique_lock<std::mutex> lockHardwareForTesting() { return std::unique_lock<std::mutex>(hwMutex_); }
 
     juce::File renderPreviewWav();
 
@@ -352,6 +353,7 @@ private:
     double sampleRate_ = 48000.0;
     bool hostWasPlaying_ = false;
     bool bypassReleased_ = false;
+    juce::MidiBuffer lockMissedMidi_;
     double midiClockPhase_ = 0.0;
     float lastCpuPct_ = 0.0f;
     int noRomDigitPrefix_ = -1;
