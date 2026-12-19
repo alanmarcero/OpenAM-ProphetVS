@@ -727,6 +727,10 @@ bool runStuckNoteChecks() {
 
         play(bs, { { 0, on(60) }, { 0, on(64, 2) }, { bs, juce::MidiMessage::allNotesOff(1) }, { bs, off(64, 2) } });
         if (stuckAfterRelease("CC 123 and other channel" + tag)) return false;
+
+        const auto sustain = [](int value) { return juce::MidiMessage::controllerEvent(1, 64, value); };
+        play(bs, { { 0, sustain(127) }, { 0, on(60) }, { bs, off(60) }, { bs, sustain(0) }, { bs, sustain(90) }, { 2 * bs - 1, sustain(40) } });
+        if (stuckAfterRelease("sustain up at CC 64 value 40" + tag)) return false;
     }
 
     {

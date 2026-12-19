@@ -1279,8 +1279,8 @@ void OpenAmProphetVsProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                 continue;
             }
             if (cc == 64) {
-                // OS r1.2 $503E treats any CC 64 in 1..127 as sustain ON; never double-drive pedal bit.
-                const bool down = (val >= 1) != rt.sustainInverted;
+                // OS r1.2 $503E treats any CC 64 in 1..127 as sustain ON; send 0 for 0..63 (MIDI up). Never double-drive pedal bit.
+                const bool down = (val >= 64) != rt.sustainInverted;
                 const uint8_t rawSus[3] = { static_cast<uint8_t>(0xB0u | chNib), 64u, static_cast<uint8_t>(down ? 127u : 0u) };
                 board_.sendMidiIn(rawSus, 3);
                 continue;
