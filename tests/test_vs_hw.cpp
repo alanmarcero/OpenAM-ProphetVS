@@ -175,6 +175,33 @@ int main() {
     }
     std::printf("Verified %d / 32 curated Prophet VS patches (maxPeak=%.4f, 0 NaN/clipping)!\n", okPatches, worstPeak);
 
+    // Dense turbo MIDI must not overflow the firmware's 256-byte receive ring and lose note-offs.
+    board.setTurboMidi(true);
+    board.selectProgram(0);
+    for (int b = 0; b < 12; ++b) engine.renderBlock(board, bufL.data(), bufR.data(), 512);
+    std::vector<uint8_t> burst;
+    for (int n = 48; n < 64; ++n) burst.insert(burst.end(), { 0x90, static_cast<uint8_t>(n), 100 });
+    for (int i = 0; i < 64; ++i) burst.insert(burst.end(), { 0xB0, 1, static_cast<uint8_t>(i * 2), 0xE0, 0, static_cast<uint8_t>(i * 2) });
+    for (int n = 48; n < 64; ++n) burst.insert(burst.end(), { 0x80, static_cast<uint8_t>(n), 0 });
+    burst.insert(burst.end(), { 0xE0, 0, 64, 0xB0, 1, 0 });
+    board.sendMidiIn(burst.data(), burst.size());
+    for (int b = 0; b < 100; ++b) engine.renderBlock(board, bufL.data(), bufR.data(), 512);
+    for (int n = 36; n < 96; ++n) {
+        const uint8_t legato[6] = { 0x90, static_cast<uint8_t>(n), 100, 0x80, static_cast<uint8_t>(n - 1), 0 };
+        board.sendMidiIn(legato, sizeof(legato));
+        engine.renderBlock(board, bufL.data(), bufR.data(), 29);
+    }
+    const uint8_t lastOff[3] = { 0x80, 95, 0 };
+    board.sendMidiIn(lastOff, sizeof(lastOff));
+    for (int b = 0; b < 300; ++b) engine.renderBlock(board, bufL.data(), bufR.data(), 512);
+    float tailPk = 0.0f;
+    for (int b = 0; b < 50; ++b) {
+        engine.renderBlock(board, bufL.data(), bufR.data(), 512);
+        for (int i = 0; i < 512; ++i) tailPk = std::max(tailPk, std::max(std::abs(bufL[i]), std::abs(bufR[i])));
+    }
+    std::printf("Dense turbo MIDI release tail peak = %.6f\n", tailPk);
+    CHECK(tailPk < 1e-4f, "Dense turbo MIDI leaves no stuck note");
+
     // Benchmark full-load 8-voice chord CPU usage (1.0 second of 48 kHz stereo audio)
     board.selectProgram(0);
     for (int b = 0; b < 12; ++b) engine.renderBlock(board, bufL.data(), bufR.data(), 512);
