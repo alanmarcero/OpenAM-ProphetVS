@@ -746,6 +746,23 @@ bool runStuckNoteChecks() {
         midi.addEvent(off(60), 0);
         proc.processBlockBypassed(block, midi);
         if (stuckAfterRelease("note-off during host bypass")) return false;
+
+        midi.clear();
+        midi.addEvent(on(60), 0);
+        proc.processBlock(block, midi);
+        midi.clear();
+        midi.addEvent(off(60), 0);
+        std::atomic<int> stage{ 0 };
+        std::thread holder([&] {
+            const auto busy = proc.lockHardwareForTesting();
+            stage = 1;
+            while (stage != 2) std::this_thread::yield();
+        });
+        while (stage != 1) std::this_thread::yield();
+        proc.processBlock(block, midi);
+        stage = 2;
+        holder.join();
+        if (stuckAfterRelease("note-off while the hardware lock is busy")) return false;
     }
 
     std::cout << "  [PASS] Stuck-note checks (" << (rom ? "ROM" : "no ROM") << ").\n";

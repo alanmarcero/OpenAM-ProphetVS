@@ -1195,8 +1195,16 @@ void OpenAmProphetVsProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
 
     std::unique_lock<std::mutex> lock(hwMutex_, std::try_to_lock);
     if (!lock.owns_lock()) {
+        // Keep this block's MIDI for the next block. A lost note-off leaves the note on.
+        for (const auto metadata : midiMessages)
+            lockMissedMidi_.addEvent(metadata.data, metadata.numBytes, 0);
         buffer.clear();
         return;
+    }
+    if (!lockMissedMidi_.isEmpty()) {
+        lockMissedMidi_.addEvents(midiMessages, 0, -1, 0);
+        midiMessages.swapWith(lockMissedMidi_);
+        lockMissedMidi_.clear();
     }
 
     const auto rt = rtSettings_.read();
