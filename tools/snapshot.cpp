@@ -767,6 +767,20 @@ bool runStuckNoteChecks() {
         stage = 2;
         holder.join();
         if (stuckAfterRelease("note-off while the hardware lock is busy")) return false;
+
+        play(512, { { 0, on(61) }, { 512, juce::MidiMessage::programChange(1, 5) }, { 1024, off(61) } });
+        if (stuckAfterRelease("program change while a key is held")) return false;
+
+        auto ext = proc.getExtendedSettings();
+        play(512, { { 0, on(61) }, { 0, on(62, 2) } });
+        ext.rt.scaleLockType = static_cast<int>(suite::ScaleLockType::Major);
+        ext.rt.midiChannelFilter = 1;
+        proc.applyExtendedSettings(ext);
+        play(512, { { 0, off(61) }, { 0, off(62, 2) } });
+        ext.rt.scaleLockType = 0;
+        ext.rt.midiChannelFilter = 0;
+        proc.applyExtendedSettings(ext);
+        if (stuckAfterRelease("scale lock and channel filter change while keys held")) return false;
     }
 
     std::cout << "  [PASS] Stuck-note checks (" << (rom ? "ROM" : "no ROM") << ").\n";

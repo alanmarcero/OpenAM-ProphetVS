@@ -368,6 +368,8 @@ private:
     std::array<bool, 128> heldNotes_{};
     std::array<uint64_t, 16> activeMidiChLo_{};
     std::array<uint64_t, 16> activeMidiChHi_{};
+    // Sent note + 1 for each channel and input key (0 = none). A note-off uses it after a scale lock or channel filter change.
+    std::array<std::array<uint8_t, 128>, 16> sentNotePlus1_{};
     void releaseTrackedMidiNotesLocked(int channelFilter);
 
     suite::SpscRing<UiCmd, 512> uiCmdFifo_;

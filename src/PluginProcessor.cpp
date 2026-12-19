@@ -768,6 +768,7 @@ void OpenAmProphetVsProcessor::releaseTrackedMidiNotesLocked(int channelFilter) 
         const uint64_t hi = activeMidiChHi_[idx];
         activeMidiChLo_[idx] = 0;
         activeMidiChHi_[idx] = 0;
+        sentNotePlus1_[idx].fill(0);
         if (channelFilter < 0 && lo == 0 && hi == 0 && ch != 0) continue;
         const uint8_t susOff[3] = { static_cast<uint8_t>(0xB0u | ch), 64u, 0u };
         board_.sendMidiIn(susOff, 3);
@@ -1298,7 +1299,8 @@ void OpenAmProphetVsProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             continue;
         }
 
-        if (!chMatches)
+        const bool heldNoteOff = msg.isNoteOff() && sentNotePlus1_[chNib][static_cast<size_t>(msg.getNoteNumber())] != 0;
+        if (!chMatches && !heldNoteOff)
             continue;
 
         if (msg.isNoteOn()) {
@@ -1314,6 +1316,7 @@ void OpenAmProphetVsProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                 if (n7 < 64) activeMidiChLo_[chNib] &= ~(1ULL << n7);
                 else         activeMidiChHi_[chNib] &= ~(1ULL << (n7 - 64));
             }
+            sentNotePlus1_[chNib][static_cast<size_t>(msg.getNoteNumber())] = static_cast<uint8_t>(vel > 0 ? n7 + 1 : 0);
             const uint8_t raw[3] = { static_cast<uint8_t>(0x90u | chNib),
                                      static_cast<uint8_t>(note & 0x7F),
                                      static_cast<uint8_t>(vel & 0x7F) };
@@ -1321,8 +1324,11 @@ void OpenAmProphetVsProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             continue;
         }
         if (msg.isNoteOff()) {
-            const int note = suite::applyScaleLock(msg.getNoteNumber(), rt.scaleLockRoot,
-                                                   static_cast<suite::ScaleLockType>(rt.scaleLockType));
+            auto& sent = sentNotePlus1_[chNib][static_cast<size_t>(msg.getNoteNumber())];
+            const int note = sent != 0 ? sent - 1
+                                       : suite::applyScaleLock(msg.getNoteNumber(), rt.scaleLockRoot,
+                                                               static_cast<suite::ScaleLockType>(rt.scaleLockType));
+            sent = 0;
             const int n7 = note & 0x7F;
             if (n7 < 64) activeMidiChLo_[chNib] &= ~(1ULL << n7);
             else         activeMidiChHi_[chNib] &= ~(1ULL << (n7 - 64));
