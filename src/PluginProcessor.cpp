@@ -1184,6 +1184,7 @@ void OpenAmProphetVsProcessor::emitMidiClockIfNeededLocked(int numSamples, doubl
 }
 
 void OpenAmProphetVsProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages) {
+    bypassReleased_ = false;
     juce::ScopedNoDenormals noDenormals;
     const auto t0 = std::chrono::steady_clock::now();
     const int numSamples = buffer.getNumSamples();
@@ -1386,6 +1387,18 @@ void OpenAmProphetVsProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
 
     currentProgramAtomic_.store(board_.currentProgram(), std::memory_order_relaxed);
     updateSnapshotLocked();
+}
+
+void OpenAmProphetVsProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) {
+    buffer.clear();
+    if (bypassReleased_)
+        return;
+    std::unique_lock<std::mutex> lock(hwMutex_, std::try_to_lock);
+    if (!lock.owns_lock())
+        return;
+    // Hosts drop MIDI while bypassed, so a note-off sent then is lost.
+    releaseTrackedMidiNotesLocked(-1);
+    bypassReleased_ = true;
 }
 
 void OpenAmProphetVsProcessor::updateSnapshotLocked() {
