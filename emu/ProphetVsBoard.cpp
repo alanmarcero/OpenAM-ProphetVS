@@ -175,7 +175,9 @@ int ProphetVsBoard::stepCycles(int cpuCycles) {
                 irq1Accum_ -= kIrq1Divisor;
                 irq1Pending_ = true;
             }
-            acia_.stepCycles(c);
+            // OS r1.2 keeps MIDI In in a 256-byte ring (head $CAB0, tail $CAB2) and loses all of it on overflow.
+            // Hold new bytes in the ACIA queue while the ring is half full.
+            acia_.stepCycles(c, ((workRamWord(0xCAB0) - workRamWord(0xCAB2)) & 0xFF) >= 128);
         }
         // Update momentary button release timers
         for (int i = 0; i < 56; ++i) {

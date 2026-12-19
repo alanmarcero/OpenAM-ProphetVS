@@ -58,13 +58,13 @@ public:
         return out;
     }
 
-    void stepCycles(int cycles) {
+    void stepCycles(int cycles, bool holdRx = false) {
         if ((ctrl_ & 0x03) == 0x03) return; // held in master reset
 
         if (rxCooldown_ > 0) {
             rxCooldown_ -= cycles;
         }
-        if (rxCooldown_ <= 0 && !rxQueue_.empty() && !rxFull_) {
+        if (rxCooldown_ <= 0 && !rxQueue_.empty() && !rxFull_ && !holdRx) {
             rxData_ = rxQueue_.front();
             rxQueue_.pop_front();
             rxFull_ = true;
