@@ -658,6 +658,100 @@ bool runUiVerificationSuite() {
     return true;
 }
 
+// Host-style stuck-note checks. After all note-offs and the release time, no note may stay held.
+// Run from a folder with roms/ to also check that the ROM output is silent.
+bool runStuckNoteChecks() {
+    const juce::File tempRoot = juce::File::getSpecialLocation(juce::File::tempDirectory)
+        .getChildFile("openam_pvs_stuck_" + juce::String(juce::Time::currentTimeMillis()));
+    tempRoot.createDirectory();
+    struct TempCleaner {
+        juce::File dir;
+        ~TempCleaner() { dir.deleteRecursively(); }
+    } cleaner{ tempRoot };
+
+    OpenAmProphetVsProcessor proc;
+    proc.setStorageRootForTesting(tempRoot);
+    const bool rom = proc.getUiSnapshot().romLoaded;
+    proc.prepareToPlay(48000.0, 4096);
+    std::cout << "Running stuck-note checks (" << (rom ? "ROM" : "no ROM") << ")...\n";
+
+    struct Ev { int at; juce::MidiMessage msg; };
+    juce::AudioBuffer<float> audio(2, 4096);
+    const auto play = [&](int blockSize, const std::vector<Ev>& evs) {
+        int end = 0;
+        for (const auto& e : evs) end = std::max(end, e.at + 1);
+        for (int start = 0; start < end; start += blockSize) {
+            juce::AudioBuffer<float> block(audio.getArrayOfWritePointers(), 2, blockSize);
+            juce::MidiBuffer midi;
+            for (const auto& e : evs)
+                if (e.at >= start && e.at < start + blockSize) midi.addEvent(e.msg, e.at - start);
+            proc.processBlock(block, midi);
+        }
+    };
+    const auto stuckAfterRelease = [&](const std::string& name) {
+        float peak = 0.0f;
+        for (int b = 0; b < 480; ++b) {
+            juce::AudioBuffer<float> block(audio.getArrayOfWritePointers(), 2, 512);
+            juce::MidiBuffer none;
+            proc.processBlock(block, none);
+            if (b >= 430) peak = std::max(peak, block.getMagnitude(0, 512));
+        }
+        const auto held = proc.getUiSnapshot().heldNotes;
+        const bool anyHeld = std::any_of(held.begin(), held.end(), [](bool h) { return h; });
+        if (peak < 1e-4f && !anyHeld)
+            return false;
+        return !fail("Stuck note after " + name + ": peak=" + std::to_string(peak) + " held=" + std::to_string(anyHeld));
+    };
+    const auto on = [](int note, int ch = 1) { return juce::MidiMessage::noteOn(ch, note, static_cast<juce::uint8>(100)); };
+    const auto off = [](int note, int ch = 1) { return juce::MidiMessage::noteOff(ch, note); };
+
+    for (const int bs : { 1, 7, 64, 512, 4096 }) {
+        const std::string tag = " (block " + std::to_string(bs) + ")";
+        std::vector<Ev> chord;
+        for (int n = 0; n < 10; ++n) chord.push_back({ 0, on(48 + n * 2) });
+        for (int n = 0; n < 10; ++n) chord.push_back({ bs - 1, off(48 + n * 2) });
+        play(bs, chord);
+        if (stuckAfterRelease("chord on/off in one block" + tag)) return false;
+
+        play(bs, { { 0, on(60) }, { bs / 2, on(60) }, { bs, off(60) }, { 2 * bs - 1, off(60) },
+                   { 2 * bs, on(62) }, { 3 * bs, off(62) }, { 3 * bs, on(62) }, { 4 * bs - 1, juce::MidiMessage::noteOn(1, 62, static_cast<juce::uint8>(0)) },
+                   { 4 * bs, on(64) }, { 4 * bs, off(64) }, { 5 * bs, off(65) }, { 6 * bs - 1, on(65) }, { 6 * bs, off(65) } });
+        if (stuckAfterRelease("same-key overlaps" + tag)) return false;
+
+        std::vector<Ev> many;
+        for (int i = 0; i < 16; ++i) many.push_back({ i * 3, on(36 + i * 3) });
+        for (int i = 0; i < 24; ++i) many.push_back({ 48 + i * 2, (i & 1) ? off(72) : on(72) });
+        for (int i = 0; i < 16; ++i) many.push_back({ 2 * bs + 100, off(36 + i * 3) });
+        play(bs, many);
+        if (stuckAfterRelease("more notes than voices" + tag)) return false;
+
+        play(bs, { { 0, on(60) }, { 0, on(64, 2) }, { bs, juce::MidiMessage::allNotesOff(1) }, { bs, off(64, 2) } });
+        if (stuckAfterRelease("CC 123 and other channel" + tag)) return false;
+    }
+
+    {
+        juce::AudioBuffer<float> block(audio.getArrayOfWritePointers(), 2, 512);
+        juce::MidiBuffer midi;
+        midi.addEvent(on(60), 0);
+        proc.processBlock(block, midi);
+        midi.clear();
+        midi.addEvent(off(60), 600);
+        proc.processBlock(block, midi);
+        if (stuckAfterRelease("note-off offset past the block end")) return false;
+
+        midi.clear();
+        midi.addEvent(on(60), 0);
+        proc.processBlock(block, midi);
+        midi.clear();
+        midi.addEvent(off(60), 0);
+        proc.processBlockBypassed(block, midi);
+        if (stuckAfterRelease("note-off during host bypass")) return false;
+    }
+
+    std::cout << "  [PASS] Stuck-note checks (" << (rom ? "ROM" : "no ROM") << ").\n";
+    return true;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -683,7 +777,7 @@ int main(int argc, char** argv) {
     }
 
     if (testUi) {
-        if (!runUiVerificationSuite())
+        if (!runUiVerificationSuite() || !runStuckNoteChecks())
             return 1;
         if (outPath.isEmpty())
             return 0;
