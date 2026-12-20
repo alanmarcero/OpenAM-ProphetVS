@@ -32,10 +32,18 @@ public:
         bufR_.assign(maxSamples, 0.0f);
         writePos_ = 0;
 
-        // 2-pole ~9.5 kHz analog BBD anti-alias & reconstruction filter coefficient
+        // 2-pole Butterworth ~9.5 kHz analog BBD anti-alias & reconstruction filter (exact -3 dB at fc)
         constexpr double kPi = 3.14159265358979323846;
-        double fc = std::min(9500.0, sampleRate_ * 0.40);
-        lpAlpha_ = static_cast<float>(1.0 - std::exp(-2.0 * kPi * fc / sampleRate_));
+        const double fc = std::min(9500.0, sampleRate_ * 0.40);
+        const double w0 = 2.0 * kPi * fc / sampleRate_;
+        const double cw = std::cos(w0);
+        const double alpha = std::sin(w0) * 0.7071067811865475;
+        const double invA0 = 1.0 / (1.0 + alpha);
+        bqB0_ = static_cast<float>(((1.0 - cw) * 0.5) * invA0);
+        bqB1_ = static_cast<float>((1.0 - cw) * invA0);
+        bqB2_ = bqB0_;
+        bqA1_ = static_cast<float>((-2.0 * cw) * invA0);
+        bqA2_ = static_cast<float>((1.0 - alpha) * invA0);
         cvAlpha_ = static_cast<float>(1.0 - std::exp(-1.0 / (0.004 * sampleRate_)));
         relayAlpha_ = static_cast<float>(1.0 - std::exp(-1.0 / (0.012 * sampleRate_)));
         reset();
@@ -71,14 +79,19 @@ public:
         mixLSmooth_ += relayAlpha_ * ((enableL ? 1.0f : 0.0f) - mixLSmooth_);
         mixRSmooth_ += relayAlpha_ * ((enableR ? 1.0f : 0.0f) - mixRSmooth_);
 
-        // 2-pole analog pre-BBD anti-alias filter + subtle BBD compander warmth
-        preL1_ += lpAlpha_ * (inL - preL1_);
-        preL2_ += lpAlpha_ * (preL1_ - preL2_);
-        preR1_ += lpAlpha_ * (inR - preR1_);
-        preR2_ += lpAlpha_ * (preR1_ - preR2_);
+        auto stepBq = [this](float x, float& z1, float& z2) noexcept -> float {
+            const float y = bqB0_ * x + z1;
+            z1 = bqB1_ * x - bqA1_ * y + z2;
+            z2 = bqB2_ * x - bqA2_ * y;
+            return y;
+        };
 
-        float writeL = fastTanh(preL2_ * 0.9f) * (1.0f / 0.9f);
-        float writeR = fastTanh(preR2_ * 0.9f) * (1.0f / 0.9f);
+        // 2-pole Butterworth pre-BBD anti-alias filter + subtle BBD compander warmth
+        const float preL = stepBq(inL, preL1_, preL2_);
+        const float preR = stepBq(inR, preR1_, preR2_);
+
+        float writeL = fastTanh(preL * 0.9f) * (1.0f / 0.9f);
+        float writeR = fastTanh(preR * 0.9f) * (1.0f / 0.9f);
 
         bufL_[writePos_] = writeL;
         bufR_[writePos_] = writeR;
@@ -89,11 +102,9 @@ public:
         float tapL = readCubic(bufL_, delayMsL * 0.001f * static_cast<float>(sampleRate_));
         float tapR = readCubic(bufR_, delayMsR * 0.001f * static_cast<float>(sampleRate_));
 
-        // 2-pole analog post-BBD reconstruction LPF
-        postL1_ += lpAlpha_ * (tapL - postL1_);
-        postL2_ += lpAlpha_ * (postL1_ - postL2_);
-        postR1_ += lpAlpha_ * (tapR - postR1_);
-        postR2_ += lpAlpha_ * (postR1_ - postR2_);
+        // 2-pole Butterworth post-BBD reconstruction LPF
+        const float postL = stepBq(tapL, postL1_, postL2_);
+        const float postR = stepBq(tapR, postR1_, postR2_);
         auto flush = [](float& x) { if (std::abs(x) < 1e-20f) x = 0.0f; };
         flush(preL1_); flush(preL2_); flush(preR1_); flush(preR2_);
         flush(postL1_); flush(postL2_); flush(postR1_); flush(postR2_);
@@ -102,8 +113,8 @@ public:
         writePos_ = (writePos_ + 1) & mask_;
 
         // Classic Sequential wet/dry stereo chorus blend
-        outL = inL * (1.0f - 0.25f * mixLSmooth_) + postL2_ * (0.58f * mixLSmooth_);
-        outR = inR * (1.0f - 0.25f * mixRSmooth_) + postR2_ * (0.58f * mixRSmooth_);
+        outL = inL * (1.0f - 0.25f * mixLSmooth_) + postL * (0.58f * mixLSmooth_);
+        outR = inR * (1.0f - 0.25f * mixRSmooth_) + postR * (0.58f * mixRSmooth_);
     }
 
 private:
@@ -133,7 +144,7 @@ private:
     std::vector<float> bufR_;
     size_t writePos_ = 0;
     size_t mask_ = 0;
-    float lpAlpha_ = 0.5f;
+    float bqB0_ = 1.0f, bqB1_ = 0.0f, bqB2_ = 0.0f, bqA1_ = 0.0f, bqA2_ = 0.0f;
     float cvAlpha_ = 0.01f;
     float relayAlpha_ = 0.002f;
 

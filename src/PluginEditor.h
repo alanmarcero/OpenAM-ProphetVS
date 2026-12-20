@@ -51,6 +51,8 @@ private:
     bool fileDragActive_ = false;
     bool qwertyEnabled_ = true;
     bool persistSize_ = false;
+    bool auditionActive_ = false;
+    uint64_t auditionGen_ = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OpenAmProphetVsEditor)
 };

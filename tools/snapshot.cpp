@@ -781,6 +781,12 @@ bool runStuckNoteChecks() {
         ext.rt.midiChannelFilter = 0;
         proc.applyExtendedSettings(ext);
         if (stuckAfterRelease("scale lock and channel filter change while keys held")) return false;
+
+        play(512, { { 0, on(60) } });
+        proc.releaseResources();
+        proc.prepareToPlay(48000.0, 4096);
+        play(512, { { 0, off(60) } });
+        if (stuckAfterRelease("releaseResources and prepareToPlay while a key is held")) return false;
     }
 
     std::cout << "  [PASS] Stuck-note checks (" << (rom ? "ROM" : "no ROM") << ").\n";
