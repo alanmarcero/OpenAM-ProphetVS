@@ -258,6 +258,10 @@ OpenAmProphetVsEditor::OpenAmProphetVsEditor(OpenAmProphetVsProcessor& proc)
 OpenAmProphetVsEditor::~OpenAmProphetVsEditor() {
     juce::PopupMenu::dismissAllActiveMenus();
     fileChooser_.reset();
+    if (auditionActive_) {
+        auditionActive_ = false;
+        proc_.uiNoteOff(60);
+    }
     panel_.releaseAllPerformanceInputs();
 }
 
@@ -466,10 +470,16 @@ void OpenAmProphetVsEditor::openPatchBrowserOverlay() {
             panel_.refreshSnapshot();
         };
         cb.onAutoAudition = [this]() {
+            const uint64_t gen = ++auditionGen_;
+            if (auditionActive_)
+                proc_.uiNoteOff(60);
             proc_.uiNoteOn(60, 100);
-            juce::Timer::callAfterDelay(260, [safe = juce::Component::SafePointer<OpenAmProphetVsEditor>(this)]() {
-                if (safe != nullptr)
-                    safe->proc_.uiNoteOff(60);
+            auditionActive_ = true;
+            juce::Timer::callAfterDelay(260, [safe = juce::Component::SafePointer<OpenAmProphetVsEditor>(this), gen]() {
+                if (safe == nullptr || safe->auditionGen_ != gen)
+                    return;
+                safe->auditionActive_ = false;
+                safe->proc_.uiNoteOff(60);
             });
         };
         cb.onSavePatch = [this](const juce::String& name, const juce::String& bankId) {

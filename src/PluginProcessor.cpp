@@ -1411,6 +1411,7 @@ void OpenAmProphetVsProcessor::processBlockBypassed(juce::AudioBuffer<float>& bu
     if (!lock.owns_lock())
         return;
     // Hosts drop MIDI while bypassed, so a note-off sent then is lost.
+    lockMissedMidi_.clear();
     releaseTrackedMidiNotesLocked(-1);
     bypassReleased_ = true;
 }
