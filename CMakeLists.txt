@@ -51,7 +51,10 @@ if(PVS_BUILD_TESTS)
 
     add_executable(test_vs_hw tests/test_vs_hw.cpp)
     target_link_libraries(test_vs_hw PRIVATE pvs_core)
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/roms/vs_v12.bin" OR EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/roms/prophet_vs_v12.bin")
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/roms/vs_v12.bin"
+       OR EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/roms/prophet_vs_v12.bin"
+       OR (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/roms/PROPHET VS 12 [Most Significant Bit].BIN"
+           AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/roms/PROPHET VS 12 [Least Significant Bit].BIN"))
         add_test(NAME test_vs_hw COMMAND test_vs_hw WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
     endif()
 

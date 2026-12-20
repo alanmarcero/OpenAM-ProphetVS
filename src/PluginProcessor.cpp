@@ -556,11 +556,11 @@ bool OpenAmProphetVsProcessor::loadBundledBank(int bankIndex, bool toCartridge) 
         if (!desc.waveBankOnly) {
             if (toCartridge) activeCartBankIdx_ = bankIndex;
             if (!toCartridge) activeBankIdx_ = bankIndex;
-            if (board_.ledCart() == toCartridge) {
-                board_.selectProgram(board_.currentProgram());
-                if (board_.romLoaded())
-                    board_.stepCycles(800000);
-            }
+        }
+        if (board_.ledCart() == toCartridge) {
+            board_.selectProgram(board_.currentProgram());
+            if (board_.romLoaded())
+                board_.stepCycles(800000);
         }
         restoreLockedSynthParamsLocked(locked);
         syncBoardEditBufferToApvtsLocked();
