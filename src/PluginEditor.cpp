@@ -538,6 +538,7 @@ void OpenAmProphetVsEditor::openPatchBrowserOverlay() {
         cb.onRenameUserBank = [this](const juce::String& id, const juce::String& n) { proc_.renameUserPatchBank(id, n); if (patchBrowser_ != nullptr) patchBrowser_->reload(); };
         cb.onDuplicateUserBank = [this](const juce::String& id) { proc_.duplicateUserPatchBank(id); if (patchBrowser_ != nullptr) patchBrowser_->reload(); };
         cb.onDeleteUserBank = [this](const juce::String& id) { proc_.deleteUserPatchBank(id); if (patchBrowser_ != nullptr) patchBrowser_->reload(); };
+        cb.onRescan = [this]() { proc_.rebuildPatchManagerBanks(); };
         cb.onClose = [this]() { resized(); };
         patchBrowser_ = std::make_unique<suite::PatchBrowserComponent>(proc_.patchManager(), std::move(cb));
         patchBrowser_->setTheme(buildProphetOverlayTheme());
