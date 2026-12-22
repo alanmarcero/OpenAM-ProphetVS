@@ -20,6 +20,7 @@ project(OpenAMProphetVS VERSION ${PVS_VERSION} LANGUAGES C CXX)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+add_compile_options($<$<AND:$<CXX_COMPILER_ID:MSVC>,$<COMPILE_LANGUAGE:CXX>>:/Zc:lambda>)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(OpenAMSuite)
@@ -185,6 +186,7 @@ if(PVS_BUILD_PLUGIN)
             PvsPresetData
             juce::juce_audio_utils
             juce::juce_gui_extra
+            $<$<PLATFORM_ID:Linux>:atomic>
         PUBLIC
             juce::juce_recommended_config_flags)
 
@@ -217,6 +219,7 @@ if(PVS_BUILD_PLUGIN)
             PvsPresetData
             juce::juce_audio_utils
             juce::juce_gui_extra
+            $<$<PLATFORM_ID:Linux>:atomic>
             juce::juce_recommended_config_flags)
         add_test(NAME pvs_ui_suite_checks COMMAND OpenAmPvsShot --demo --norom --test-ui)
     endif()
