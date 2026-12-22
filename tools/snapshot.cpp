@@ -796,6 +796,9 @@ bool runStuckNoteChecks() {
 } // namespace
 
 int main(int argc, char** argv) {
+#if JUCE_LINUX
+    juce::JUCEApplicationBase::createInstance = []() -> juce::JUCEApplicationBase* { return nullptr; };
+#endif
     juce::ScopedJuceInitialiser_GUI juceInit;
 
     bool demoMode = false;
