@@ -103,6 +103,12 @@ void selectProgramAndRestoreEditBuffer(pvs::ProphetVsBoard& board, int prog, con
 const std::vector<OpenAmProphetVsProcessor::BundledBankDescriptor>& OpenAmProphetVsProcessor::bundledBanks() {
     static const std::vector<BundledBankDescriptor> kBanks = {
         {
+            "alan_m_bank_a", "Alan M Bank A",
+            pvspresets::Alan_M_ProphetVS_Bank_A_syx, size_t(pvspresets::Alan_M_ProphetVS_Bank_A_syxSize),
+            pvspresets::Alan_M_ProphetVS_Waves_A_syx, size_t(pvspresets::Alan_M_ProphetVS_Waves_A_syxSize),
+            false, false
+        },
+        {
             "sci_factory_set1", "SCI Factory Set 1 (Internal)",
             pvspresets::sci_factory_set1_patches_syx, size_t(pvspresets::sci_factory_set1_patches_syxSize),
             pvspresets::sci_factory_set1_waves_syx, size_t(pvspresets::sci_factory_set1_waves_syxSize),

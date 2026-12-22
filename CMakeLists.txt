@@ -139,6 +139,8 @@ if(PVS_BUILD_PLUGIN)
         HEADER_NAME "PvsPresetData.h"
         NAMESPACE pvspresets
         SOURCES
+            presets/Alan_M_ProphetVS_Bank_A.syx
+            presets/Alan_M_ProphetVS_Waves_A.syx
             presets/sci_factory_set1_patches.syx
             presets/sci_factory_set1_waves.syx
             presets/sci_factory_rom_cart_patches.syx
