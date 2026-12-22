@@ -211,6 +211,7 @@ public:
     void restoreEditBuffer(const std::array<uint8_t, 116>& buf) noexcept {
         for (size_t i = 0; i < buf.size(); ++i) workRam_[i] = buf[i];
     }
+    void syncNoRomLeds() noexcept;
     void setWorkRamByte(uint16_t addr, uint8_t val) noexcept { workRam_[addr & 0x0FFFu] = val; }
 
     // Live hardware state inspection (for DSP & UI)
@@ -286,6 +287,7 @@ private:
 
     // Switch matrix (7 rows x 8 active-high bits) + $E302 special inputs
     std::array<uint8_t, 7> switchRows_{};
+    std::array<bool, 56> buttonPhysHeld_{};
     std::array<int, 56> buttonReleaseCountdown_{}; // in CPU cycles
     bool sustainDown_ = false;
     bool arpFootswitchDown_ = false;

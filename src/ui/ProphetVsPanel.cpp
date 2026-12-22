@@ -1349,12 +1349,12 @@ void ProphetVsPanel::draw7SegProgramDisplay(juce::Graphics& g) const {
     g.setColour(col::kSegWindowBg);
     g.fillRoundedRectangle(r, 2.0f);
 
-    const int tens = std::clamp(snap_.segLeft, 0, 9);
-    const int ones = std::clamp(snap_.segRight, 0, 9);
+    const uint8_t tensMask = (snap_.segLeft >= 0 && snap_.segLeft <= 9) ? kSeg7Mask[snap_.segLeft] : 0u;
+    const uint8_t onesMask = (snap_.segRight >= 0 && snap_.segRight <= 9) ? kSeg7Mask[snap_.segRight] : 0u;
     const float digW = (r.getWidth() - 14.0f) * 0.5f;
     const float digH = r.getHeight() - 8.0f;
-    drawSlanted7SegDigit(g, { r.getX() + 5.0f, r.getY() + 4.0f, digW, digH }, kSeg7Mask[tens]);
-    drawSlanted7SegDigit(g, { r.getX() + 9.0f + digW, r.getY() + 4.0f, digW, digH }, kSeg7Mask[ones]);
+    drawSlanted7SegDigit(g, { r.getX() + 5.0f, r.getY() + 4.0f, digW, digH }, tensMask);
+    drawSlanted7SegDigit(g, { r.getX() + 9.0f + digW, r.getY() + 4.0f, digW, digH }, onesMask);
 
     // Subtle smoked-acrylic bezel reflection
     g.setColour(juce::Colours::white.withAlpha(0.09f));

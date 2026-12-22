@@ -349,6 +349,15 @@ private:
     bool lastApvtsDac_ = true;
     std::array<int, pvsparams::kParamCount> lastApvtsSynthVal_{};
     std::array<const std::atomic<float>*, pvsparams::kParamCount> synthRawPtrs_{};
+    std::array<const MidiCcMapping::Entry*, pvsparams::kParamCount> synthCcEntries_{};
+    const MidiCcMapping::Entry* ccJoyX_ = nullptr;
+    const MidiCcMapping::Entry* ccJoyY_ = nullptr;
+    const MidiCcMapping::Entry* ccModWheel_ = nullptr;
+    const MidiCcMapping::Entry* ccDataSlider_ = nullptr;
+    const MidiCcMapping::Entry* ccMasterVol_ = nullptr;
+    const MidiCcMapping::Entry* ccStereoBal_ = nullptr;
+    const MidiCcMapping::Entry* ccAuthenticDac_ = nullptr;
+    uint64_t lastUndoHash_ = 0;
 
     double sampleRate_ = 48000.0;
     bool hostWasPlaying_ = false;
@@ -359,6 +368,7 @@ private:
     int noRomDigitPrefix_ = -1;
     std::atomic<int> currentProgramAtomic_{ 0 };
     std::atomic<bool> patchDirty_{ false };
+    std::atomic<bool> pendingMidiPcApvtsSync_{ false };
     std::atomic<bool> editorExpanded_{ false };
     std::atomic<int> savedEditorW_{ 0 };
     std::atomic<int> savedEditorH_{ 0 };
