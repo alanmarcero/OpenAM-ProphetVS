@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 #include "Acia6850.h"
 #include "Cpu68k.h"
 #include "Hd44780Lcd.h"
