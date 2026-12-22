@@ -31,10 +31,24 @@ public:
             sl.setColour(juce::Slider::textBoxBackgroundColourId, juce::Colour(0xFF0C1015));
             sl.setColour(juce::Slider::textBoxOutlineColourId, pvsui::col::kSeqBlue.withAlpha(0.55f));
             sl.setTitle(kOscNames[o]);
+            sl.onDragStart = [this, o]() {
+                draggingSlider_[static_cast<size_t>(o)] = true;
+                proc_.uiBeginParamGesture(pvsparams::spec(static_cast<pvsparams::ParamId>(o)).apvtsId);
+            };
+            sl.onDragEnd = [this, o]() {
+                if (draggingSlider_[static_cast<size_t>(o)]) {
+                    draggingSlider_[static_cast<size_t>(o)] = false;
+                    proc_.uiEndParamGesture(pvsparams::spec(static_cast<pvsparams::ParamId>(o)).apvtsId);
+                }
+            };
             sl.onValueChange = [this, o]() {
                 if (syncing_)
                     return;
+                const auto pid = pvsparams::spec(static_cast<pvsparams::ParamId>(o)).apvtsId;
+                const bool discrete = !draggingSlider_[static_cast<size_t>(o)];
+                if (discrete) proc_.uiBeginParamGesture(pid);
                 proc_.uiSetOscWave(o, static_cast<int>(waveSliders_[static_cast<size_t>(o)].getValue()));
+                if (discrete) proc_.uiEndParamGesture(pid);
             };
             addAndMakeVisible(sl);
         }
@@ -42,7 +56,21 @@ public:
         startTimerHz(15);
     }
 
-    ~VectorWaveEditorOverlay() override { stopTimer(); }
+    ~VectorWaveEditorOverlay() override {
+        endDiamondGesture();
+        for (int o = 0; o < 4; ++o) {
+            if (draggingSlider_[static_cast<size_t>(o)]) {
+                draggingSlider_[static_cast<size_t>(o)] = false;
+                proc_.uiEndParamGesture(pvsparams::spec(static_cast<pvsparams::ParamId>(o)).apvtsId);
+            }
+        }
+        stopTimer();
+    }
+
+    void setScrollWheelEnabled(bool enabled) {
+        for (auto& sl : waveSliders_)
+            sl.setScrollWheelEnabled(enabled);
+    }
 
     void paint(juce::Graphics& g) override {
         const auto bounds = getLocalBounds().toFloat();
@@ -166,8 +194,14 @@ public:
                 dragPoint_ = pt;
             }
         }
-        if (dragPoint_ >= 0)
+        if (dragPoint_ >= 0) {
+            const auto xId = static_cast<pvsparams::ParamId>(static_cast<int>(pvsparams::ParamId::MixX0) + dragPoint_);
+            const auto yId = static_cast<pvsparams::ParamId>(static_cast<int>(pvsparams::ParamId::MixY0) + dragPoint_);
+            proc_.uiBeginParamGesture(pvsparams::spec(xId).apvtsId);
+            proc_.uiBeginParamGesture(pvsparams::spec(yId).apvtsId);
+            diamondGesturePoint_ = dragPoint_;
             mouseDrag(e);
+        }
     }
 
     void mouseDrag(const juce::MouseEvent& e) override {
@@ -188,9 +222,22 @@ public:
         repaint();
     }
 
-    void mouseUp(const juce::MouseEvent&) override { dragPoint_ = -1; }
+    void mouseUp(const juce::MouseEvent&) override {
+        endDiamondGesture();
+        dragPoint_ = -1;
+    }
 
 private:
+    void endDiamondGesture() {
+        if (diamondGesturePoint_ < 0)
+            return;
+        const auto xId = static_cast<pvsparams::ParamId>(static_cast<int>(pvsparams::ParamId::MixX0) + diamondGesturePoint_);
+        const auto yId = static_cast<pvsparams::ParamId>(static_cast<int>(pvsparams::ParamId::MixY0) + diamondGesturePoint_);
+        proc_.uiEndParamGesture(pvsparams::spec(xId).apvtsId);
+        proc_.uiEndParamGesture(pvsparams::spec(yId).apvtsId);
+        diamondGesturePoint_ = -1;
+    }
+
     juce::Point<float> pointToScreen(float nx, float ny) const noexcept {
         const auto c = diamondArea_.getCentre();
         const float r = std::min(diamondArea_.getWidth(), diamondArea_.getHeight()) * 0.40f;
@@ -216,6 +263,8 @@ private:
     std::array<juce::Rectangle<float>, 4> waveRects_{};
     juce::Rectangle<float> diamondArea_;
     int dragPoint_ = -1;
+    int diamondGesturePoint_ = -1;
+    std::array<bool, 4> draggingSlider_{};
     bool syncing_ = false;
 };
 
@@ -312,6 +361,8 @@ void OpenAmProphetVsEditor::applyUiPreferences(const suite::ExtendedSettings& s)
     qwertyEnabled_ = (proc_.wrapperType == juce::AudioProcessor::wrapperType_Standalone) || s.qwertyCaptureEnabled;
     panel_.setQwertyEnabled(qwertyEnabled_);
     panel_.setScrollWheelEnabled(s.scrollWheelEnabled);
+    if (vectorEditor_ != nullptr)
+        vectorEditor_->setScrollWheelEnabled(s.scrollWheelEnabled);
     if (s.tooltipsEnabled && tooltipWindow_ == nullptr)
         tooltipWindow_ = std::make_unique<juce::TooltipWindow>(this, 450);
     if (!s.tooltipsEnabled)
@@ -433,6 +484,7 @@ void OpenAmProphetVsEditor::toggleVectorEditorOverlay() {
     if (settingsDialog_ != nullptr) settingsDialog_->setVisible(false);
     if (vectorEditor_ == nullptr) {
         vectorEditor_ = std::make_unique<VectorWaveEditorOverlay>(proc_, [this]() { resized(); });
+        vectorEditor_->setScrollWheelEnabled(proc_.getExtendedSettings().scrollWheelEnabled);
         addChildComponent(*vectorEditor_);
     }
     const bool show = !vectorEditor_->isVisible();

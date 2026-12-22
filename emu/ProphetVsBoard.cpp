@@ -117,6 +117,7 @@ void ProphetVsBoard::reset(bool initFactoryIfInvalid) {
     latchE400_ = 0x0800;
     latchE500_ = 0x03FF;
     switchRows_.fill(0);
+    buttonPhysHeld_.fill(0);
     buttonReleaseCountdown_.fill(0);
     sustainDown_ = false;
     arpFootswitchDown_ = false;
@@ -185,7 +186,8 @@ int ProphetVsBoard::stepCycles(int cpuCycles) {
                 buttonReleaseCountdown_[i] -= executed;
                 if (buttonReleaseCountdown_[i] <= 0) {
                     buttonReleaseCountdown_[i] = 0;
-                    switchRows_[i >> 3] &= static_cast<uint8_t>(~(1u << (i & 7)));
+                    if (!buttonPhysHeld_[i])
+                        switchRows_[i >> 3] &= static_cast<uint8_t>(~(1u << (i & 7)));
                 }
             }
         }
@@ -198,9 +200,15 @@ int ProphetVsBoard::stepCycles(int cpuCycles) {
 void ProphetVsBoard::setButtonHeld(ButtonId btn, bool held) {
     int idx = static_cast<int>(btn);
     if (idx < 0 || idx >= 56) return;
-    buttonReleaseCountdown_[idx] = 0;
-    if (held) switchRows_[idx >> 3] |= static_cast<uint8_t>(1u << (idx & 7));
-    else      switchRows_[idx >> 3] &= static_cast<uint8_t>(~(1u << (idx & 7)));
+    buttonPhysHeld_[idx] = held;
+    if (held) {
+        switchRows_[idx >> 3] |= static_cast<uint8_t>(1u << (idx & 7));
+        // Guarantee at least 30 ms of switch closure so quick clicks within a single audio buffer
+        // are always scanned by the 68000 firmware, while continuous holds stay latched until release.
+        buttonReleaseCountdown_[idx] = std::max(buttonReleaseCountdown_[idx], 30 * 8000);
+    } else if (buttonReleaseCountdown_[idx] <= 0) {
+        switchRows_[idx >> 3] &= static_cast<uint8_t>(~(1u << (idx & 7)));
+    }
 }
 
 void ProphetVsBoard::tapButton(ButtonId btn, int holdMs) {
@@ -307,6 +315,21 @@ void ProphetVsBoard::selectProgramNoRom(int prog0to99, bool fromCart) {
 
     const uint8_t chorusMode = fields[0x42] & 0x03u;
     const uint8_t kbMode = fields[0x3B] & 0x03u;
+    uint16_t e500 = 0x03FFu;
+    if (kbMode == 1u) e500 &= static_cast<uint16_t>(~0x0001u);
+    if (kbMode == 2u) e500 &= static_cast<uint16_t>(~0x0002u);
+    if ((chorusMode & 1u) != 0u) e500 &= static_cast<uint16_t>(~0x0008u);
+    if ((chorusMode & 2u) != 0u) e500 &= static_cast<uint16_t>(~0x0010u);
+    if (fromCart) e500 &= static_cast<uint16_t>(~0x0020u);
+    latchE500_ = e500;
+}
+
+void ProphetVsBoard::syncNoRomLeds() noexcept {
+    if (romLoaded_)
+        return;
+    const uint8_t chorusMode = workRam_[0x42] & 0x03u;
+    const uint8_t kbMode = workRam_[0x3B] & 0x03u;
+    const bool fromCart = ledCart();
     uint16_t e500 = 0x03FFu;
     if (kbMode == 1u) e500 &= static_cast<uint16_t>(~0x0001u);
     if (kbMode == 2u) e500 &= static_cast<uint16_t>(~0x0002u);
