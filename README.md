@@ -39,14 +39,15 @@ You can also click **LOAD ROM** in the top utility bar or drag-and-drop a `.zip`
 
 ![OpenAM-ProphetVS live CEM3379 Filter editing on the 16x2 EL-backlit LCD](docs/screenshots/filter_edit.png)
 
-## Pre-bundled open-web preset & user-wave banks
+## Pre-bundled preset & user-wave banks
 
-Cold boot seeds Internal NVRAM with the verified uncorrupted **SCI Factory Set 1** (`00 ZENNY 1`, slot #31 `ELFIN`, slot #33 `CHIFF 1` Osc B = 32) and the Virtual RAM Cartridge with **SCI Factory ROM Cartridge Set 2** (`00 NEWRHOAD`), plus 9 additional verified banks selectable from the top-bar bank selector (`.syx`, `.mid`, and `.zip` import/export supported at runtime):
+Cold boot loads **`Alan M Bank A`** (`presets/Alan_M_ProphetVS_Bank_A.syx` + `presets/Alan_M_ProphetVS_Waves_A.syx`, 100 programs + 32 custom 12-bit user waves translated from Alan Marcero's JP-08, Prophet '08, Slim Phatty, and NL2X banks) as the default bank, while keeping the verified **SCI Factory Set 1**, **SCI Factory ROM Cartridge Set 2**, and 10 additional banks selectable from the Patch Browser (`.syx`, `.mid`, and `.zip` import/export supported at runtime):
 
 | Bank | Programs | Paired User Waves | Notes |
 |---|---|---|---|
-| **SCI Factory Set 1** (default Internal) | 100 | 32 | Clean VSE `allphil.zip` `Set1.mid` + `Factory_Patch__wave_data.syx` |
-| **SCI Factory ROM Cart Set 2** (default Cart) | 100 | 32 | `rom-cart-patches.syx` + `rom-cart-waves.syx` |
+| **Alan M Bank A** (default startup) | 100 | 32 | `Alan_M_ProphetVS_Bank_A.syx` + `Alan_M_ProphetVS_Waves_A.syx` |
+| **SCI Factory Set 1** | 100 | 32 | Clean VSE `allphil.zip` `Set1.mid` + `Factory_Patch__wave_data.syx` |
+| **SCI Factory ROM Cart Set 2** | 100 | 32 | `rom-cart-patches.syx` + `rom-cart-waves.syx` |
 | **SCI Factory Cart #1** | 100 | ROM waves only | `VS Factory - CART #1.syx` |
 | **Sequential MIDI Set #5** | 100 | 32 | `Vs4wav.mid` + paired `Vs4.mid` |
 | **Sequential MIDI Set #3** | 100 | 32 | `Set3.mid` + paired `Vs5wav.mid` |
