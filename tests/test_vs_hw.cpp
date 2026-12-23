@@ -131,6 +131,56 @@ int main() {
     board.sendMidiIn(noteOff, 3);
     for (int b = 0; b < 20; ++b) engine.renderBlock(board, bufL.data(), bufR.data(), 512);
 
+    // Verify smooth 10 ms RMS release tails on live 68000 ROM for fast (Prog 31 INIT VS) & medium (Prog 0) release
+    {
+        const int relProgs[2] = { 31, 0 };
+        const int relWinCounts[2] = { 35, 160 };
+        std::vector<float> winL(480), winR(480);
+        int pi = 0;
+        while (pi < 2) {
+            board.selectProgram(relProgs[pi]);
+            int settle = 0;
+            while (settle < 20) {
+                engine.renderBlock(board, winL.data(), winR.data(), 480);
+                ++settle;
+            }
+            board.keyboardNoteOn(60, 110);
+            int hold = 0;
+            while (hold < 25) {
+                engine.renderBlock(board, winL.data(), winR.data(), 480);
+                ++hold;
+            }
+            board.keyboardNoteOff(60);
+            double firstRms = 0.0, lastRms = 0.0, prevRms = -1.0, maxDropDb = 0.0;
+            int quietWins = 0;
+            bool cliff = false;
+            int w = 0;
+            while (w < relWinCounts[pi]) {
+                engine.renderBlock(board, winL.data(), winR.data(), 480);
+                double sq = 0.0;
+                int s = 0;
+                while (s < 480) {
+                    sq += 0.5 * (double(winL[size_t(s)]) * winL[size_t(s)] + double(winR[size_t(s)]) * winR[size_t(s)]);
+                    ++s;
+                }
+                const double wrms = std::sqrt(sq / 480.0);
+                if (w == 0) firstRms = wrms;
+                lastRms = wrms;
+                if (wrms > 1.5e-6 && wrms < 5.0e-4) ++quietWins;
+                if (prevRms > 0.0126 && wrms < 1.5e-5) cliff = true;
+                if (prevRms > 0.0 && wrms > 1.5e-5)
+                    maxDropDb = std::max(maxDropDb, 20.0 * std::log10(prevRms / wrms));
+                prevRms = wrms;
+                ++w;
+            }
+            std::printf("Prophet VS Prog %d release: first=%.4f last=%.7f maxDrop=%.2f dB quietWins=%d\n",
+                        relProgs[pi], firstRms, lastRms, maxDropDb, quietWins);
+            CHECK(firstRms > 0.02 && !cliff && maxDropDb < 18.0 && quietWins >= 2 && lastRms < 1.5e-5,
+                  "Prophet VS 68000 + CEM3379 release fades smoothly through <-66 dB tail to silence");
+            ++pi;
+        }
+    }
+
     // Test all 32 curated patches: load via Program Change, play C-maj9 chord via 68B01 Keyboard, verify audio!
     int okPatches = 0;
     float worstPeak = 0.0f;

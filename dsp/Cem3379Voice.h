@@ -19,6 +19,7 @@ public:
         osRate_ = sampleRate_ * 2.0;
         // 2.2 ms analog S&H RC de-zipper time constant for 488 Hz DAC refresh
         cvAlpha_ = static_cast<float>(1.0 - std::exp(-1.0 / (0.0022 * sampleRate_)));
+        vcaRelAlpha_ = static_cast<float>(1.0 - std::exp(-1.0 / (0.015 * sampleRate_)));
         invOsPi_ = 3.14159265358979323846 / osRate_;
         maxFc_ = std::min(19500.0, osRate_ * 0.43);
         reset();
@@ -57,13 +58,14 @@ public:
         float targetVca = static_cast<float>(vcaDac) * (1.0f / 65535.0f);
         float targetPan = static_cast<float>(panDac) * (1.0f / 65535.0f);
 
+        const float vcaAlpha = (targetVca >= vcaSmooth_) ? cvAlpha_ : vcaRelAlpha_;
         cutoffSmooth_ += cvAlpha_ * (targetCut - cutoffSmooth_);
         resSmooth_    += cvAlpha_ * (targetRes - resSmooth_);
-        vcaSmooth_    += cvAlpha_ * (targetVca - vcaSmooth_);
+        vcaSmooth_    += vcaAlpha * (targetVca - vcaSmooth_);
         panSmooth_    += cvAlpha_ * (targetPan - panSmooth_);
         if (std::abs(cutoffSmooth_) < 1e-20f) cutoffSmooth_ = 0.0f;
         if (std::abs(resSmooth_)    < 1e-20f) resSmooth_    = 0.0f;
-        if (std::abs(vcaSmooth_)    < 1e-20f) vcaSmooth_    = 0.0f;
+        if (std::abs(vcaSmooth_)    < 1e-20f || (targetVca == 0.0f && vcaSmooth_ < 1e-7f)) vcaSmooth_ = 0.0f;
         if (std::abs(panSmooth_)    < 1e-20f) panSmooth_    = 0.0f;
 
         bool coeffDirty = false;
@@ -177,6 +179,7 @@ private:
     double invOsPi_ = 3.14159265358979323846 / 96000.0;
     double maxFc_ = 19500.0;
     float cvAlpha_ = 0.01f;
+    float vcaRelAlpha_ = 0.0017f;
 
     double s_[4]{};
     double prevIn_ = 0.0;

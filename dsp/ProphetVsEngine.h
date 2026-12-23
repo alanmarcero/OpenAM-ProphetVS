@@ -70,6 +70,7 @@ private:
     std::array<float, 8> smoothBqZ1_{};
     std::array<float, 8> smoothBqZ2_{};
     float mixAlpha_ = 0.01f;
+    float gateRelAlpha_ = 0.0005f;
     BiquadCoeffs reconBq_{};
     BiquadCoeffs smoothBq_{};
 
