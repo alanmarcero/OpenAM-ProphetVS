@@ -9,7 +9,7 @@ namespace pvs {
 
 // Full hardware-driven Prophet VS hybrid audio engine:
 //   - Steps the 8.000 MHz MC68000 CPU & motherboard in lockstep with host audio
-//   - Runs 4x Sequential I-625 custom digital oscillator chips @ 31.25 kHz / voice
+//   - Runs 4x I-625 custom digital oscillator chips @ 31.25 kHz / voice
 //     (19-bit phase accumulators, 12-bit signed Wave RAM, 4 octave tables, LFSR noise)
 //   - Runs 4x CEM5510 vector mixers (32 smoothed S&H channels)
 //   - Runs 8x Curtis CEM3379 4-pole analog VCF + VCA + stereo panners

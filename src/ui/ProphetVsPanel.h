@@ -3,6 +3,7 @@
 #include "PluginProcessor.h"
 #include "ProphetVsEditorDeck.h"
 #include "ProphetVsLook.h"
+#include "suite/AnalogUnisonStrip.h"
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <array>
 #include <functional>
@@ -11,7 +12,7 @@
 
 namespace pvsui {
 
-// Picture-esque 1986 Sequential Circuits Prophet VS 61-key hardware clone,
+// Picture-esque 1986 Prophet VS 61-key hardware clone,
 // authentic U-notched Pitch/Mod wheels, 3-tier optical bloom, slim studio utility bar,
 // and collapsible 143-parameter Prophet VS Editor Deck.
 class ProphetVsPanel : public juce::Component, private juce::Timer {
@@ -55,7 +56,10 @@ public:
     void setSnapshotOverride(const OpenAmProphetVsProcessor::UiSnapshot& snap);
     void setDeterministicRenderMode(bool deterministic) noexcept;
     void setQwertyEnabled(bool enabled) noexcept { qwertyEnabled_ = enabled; }
-    void setScrollWheelEnabled(bool enabled) noexcept { scrollWheelEnabled_ = enabled; }
+    void setScrollWheelEnabled(bool enabled) noexcept {
+        scrollWheelEnabled_ = enabled;
+        unisonStrip_.setScrollWheelEnabled(enabled);
+    }
 
     bool isEditorExpanded() const noexcept { return editorExpanded_; }
     void setEditorExpanded(bool expanded);
@@ -87,6 +91,7 @@ public:
     juce::Rectangle<float> getPitchWheelRect() const noexcept { return pitchWheelRect_; }
     juce::Rectangle<float> getModWheelRect() const noexcept { return modWheelRect_; }
     juce::Rectangle<float> getKeybedRect() const noexcept { return keybedRect_; }
+    juce::Rectangle<float> getUnisonRect() const noexcept { return unisonRect_; }
     juce::Point<float> toLogical(juce::Point<float> p) const noexcept;
     juce::Rectangle<int> logicalToScreenRect(juce::Rectangle<float> lr) const;
 
@@ -97,6 +102,7 @@ public:
     bool isQwertyNoteHeldForTesting(int midiNote) const noexcept;
 
     void paint(juce::Graphics& g) override;
+    void resized() override;
     void focusLost(FocusChangeType cause) override;
     void mouseDown(const juce::MouseEvent& e) override;
     void mouseDrag(const juce::MouseEvent& e) override;
@@ -118,6 +124,7 @@ private:
 
     void timerCallback() override;
     void buildFaceplateGeometry();
+    void layoutUnisonStrip();
     void ensureStaticCache(float physicalScale) const;
 
     // Static baked faceplate renderers
@@ -176,6 +183,7 @@ private:
     OpenAmProphetVsProcessor& proc_;
     OpenAmProphetVsProcessor::UiSnapshot snap_;
     ProphetVsEditorDeck editorDeck_;
+    suite::AnalogUnisonStrip unisonStrip_;
     Callbacks callbacks_;
 
     // Baked static faceplate cache (keyed strictly by physical pixel scale).
@@ -202,6 +210,7 @@ private:
     juce::Rectangle<float> pitchWheelRect_;
     juce::Rectangle<float> modWheelRect_;
     juce::Rectangle<float> keybedRect_;
+    juce::Rectangle<float> unisonRect_;
     std::vector<GroupHeader> groupHeaders_;
     std::vector<SwitchSpec> switches_;
 

@@ -124,15 +124,62 @@ bool isBlackPitchClass(int pc) noexcept {
     return pc == 1 || pc == 3 || pc == 6 || pc == 8 || pc == 10;
 }
 
+suite::AnalogUnisonStrip::Theme makeProphetUnisonTheme() {
+    suite::AnalogUnisonStrip::Theme t;
+    t.layout = suite::AnalogUnisonStrip::LayoutKind::WideStrip;
+    t.controlKind = suite::AnalogUnisonStrip::ControlKind::HorizontalFader;
+    t.drawWell = true;
+    t.roundLed = true;
+    t.cornerRadius = 3.0f;
+
+    t.wellTop = juce::Colour(0xFF1F2227);
+    t.wellBot = juce::Colour(0xFF15171B);
+    t.wellBorder = col::kSeqBlue.withAlpha(0.58f);
+    t.ruleCol = col::kSeqBlue;
+    t.headerInk = col::kInkBright;
+    t.labelInk = col::kInkMain;
+    t.valueInk = col::kLcdLitCenter;
+
+    t.btnOffTop = col::kCapBlackTop;
+    t.btnOffBot = col::kCapBlackSkirt;
+    t.btnOnTop = col::kCapStoreTop;
+    t.btnOnBot = col::kCapStoreSkirt;
+    t.analogOnTop = col::kCapTealLit;
+    t.analogOnBot = col::kCapTealSkirt;
+    t.btnInkDark = juce::Colour(0xFF0E1114);
+    t.btnInkLight = col::kInkBright;
+
+    t.ledOff = col::kRubyUnlit;
+    t.ledOn = col::kRubyMid;
+    t.ledCore = col::kRubyCore;
+
+    t.slotBg = juce::Colour(0xFF08090C);
+    t.trackFill = col::kSeqBlueLit;
+    t.capTop = juce::Colour(0xFF343840);
+    t.capBot = juce::Colour(0xFF131519);
+    t.capAccent = col::kChromeLight;
+    return t;
+}
+
 } // namespace
 
 ProphetVsPanel::ProphetVsPanel(OpenAmProphetVsProcessor& proc)
-    : proc_(proc) {
+    : proc_(proc),
+      unisonStrip_(proc.apvts(), makeProphetUnisonTheme()) {
     setOpaque(true);
     setWantsKeyboardFocus(true);
     editorExpanded_ = proc_.isEditorExpanded();
     steelTile_ = createSteelGrainTile(256, 0x19860501u);
     buildFaceplateGeometry();
+    unisonStrip_.fontProvider = [](float h, bool mono) {
+        return FontStore::get(mono ? FontRole::Mono : FontRole::SemiBoldItalic, h);
+    };
+    unisonStrip_.onParamContextMenu = [this](const juce::String& pid, juce::Component&, const juce::MouseEvent&) {
+        openUnifiedParamMenu({ pid }, unisonRect_);
+    };
+    addAndMakeVisible(unisonStrip_);
+    unisonStrip_.syncFromProcessor();
+    layoutUnisonStrip();
     snap_ = proc_.getUiSnapshot();
     lastVisualHash_ = hashVisualSnapshot(snap_, editorExpanded_, deterministicRender_);
     startTimerHz(30);
@@ -152,6 +199,7 @@ void ProphetVsPanel::setDeterministicRenderMode(bool deterministic) noexcept {
 }
 
 void ProphetVsPanel::refreshSnapshot() {
+    unisonStrip_.syncFromProcessor();
     if (snapshotOverrideActive_)
         return;
     snap_ = proc_.getUiSnapshot();
@@ -178,6 +226,7 @@ void ProphetVsPanel::setEditorExpanded(bool expanded) {
     }
     editorExpanded_ = expanded;
     proc_.setEditorExpanded(expanded);
+    layoutUnisonStrip();
     lastVisualHash_ = hashVisualSnapshot(snap_, editorExpanded_, deterministicRender_);
     if (callbacks_.onEditorExpandedChanged)
         callbacks_.onEditorExpandedChanged(expanded);
@@ -185,6 +234,7 @@ void ProphetVsPanel::setEditorExpanded(bool expanded) {
 }
 
 void ProphetVsPanel::releaseAllPerformanceInputs() {
+    unisonStrip_.cancelActiveGesture();
     endActiveGestures();
     if (dragPitchWheel_ || std::abs(snap_.pitchWheel) > 1e-4f) {
         dragPitchWheel_ = false;
@@ -283,6 +333,7 @@ void ProphetVsPanel::timerCallback() {
                        juce::ModifierKeys::getCurrentModifiersRealtime());
     }
 
+    unisonStrip_.syncFromProcessor();
     if (snapshotOverrideActive_)
         return;
 
@@ -304,6 +355,7 @@ void ProphetVsPanel::buildFaceplateGeometry() {
     panelFoldY_ = 428.0f;
     upperBlueBar_ = juce::Rectangle<float>(px(0.0223f), 105.5f, pw(0.9568f), 5.5f);
     lowerBlueBar_ = juce::Rectangle<float>(264.0f, 385.5f, 946.5f, 5.5f);
+    unisonRect_   = juce::Rectangle<float>(300.0f, 48.0f, 404.0f, 51.0f);
 
     // Punched-aperture 16x2 EL LCD & inline smoky-red 2-digit 7-segment display.
     lcdRect_  = juce::Rectangle<float>(254.0f, 134.0f, 112.0f, 36.0f);
@@ -327,7 +379,7 @@ void ProphetVsPanel::buildFaceplateGeometry() {
     modWheelRect_   = juce::Rectangle<float>(88.0f, 498.0f, 24.0f, 122.0f);
     keybedRect_     = juce::Rectangle<float>(134.0f, 434.0f, 1266.0f, 244.0f);
 
-    // All 12 Sequential Blue solid group header bars (exact width of each switch group).
+    // All 12 electric-blue solid group header bars (exact width of each switch group).
     groupHeaders_.clear();
     const float hdr1Y = 186.0f;
     const float hdr2Y = 283.0f;
@@ -564,7 +616,7 @@ void ProphetVsPanel::paintStaticFaceplate(juce::Graphics& g) const {
         g.drawLine(rightCheekRect_.getX() + 0.5f, panelFoldY_ + 3.0f,
                    rightCheekRect_.getX() + 0.5f, chassisRect_.getBottom() - 4.0f, 1.0f);
 
-        // Twin asymmetric matte Sequential electric-blue horizontal accent bars (zero self-glow)
+        // Twin asymmetric matte electric-blue horizontal accent bars (zero self-glow)
         g.setColour(col::kSeqBlue);
         g.fillRect(upperBlueBar_);
         g.fillRect(lowerBlueBar_);
@@ -576,7 +628,7 @@ void ProphetVsPanel::paintStaticFaceplate(juce::Graphics& g) const {
         drawRearJackSilkscreen(g);
         drawProphetEmblem(g);
 
-        // All 12 Sequential electric-blue solid group header bars (flush-left bold italic uppercase)
+        // All 12 electric-blue solid group header bars (flush-left bold italic uppercase)
         for (const auto& hdr : groupHeaders_) {
             g.setColour(col::kSeqBlue);
             g.fillRect(hdr.rect);
@@ -618,7 +670,7 @@ void ProphetVsPanel::paintStaticFaceplate(juce::Graphics& g) const {
         // Exact 5-stage Envelope schematic beside Select Mix/Filter/Amp
         drawEnvelopeSchematic(g);
 
-        // Waveform Mix 4 Sequential Blue concave-backed curved arrowheads + gimbal well
+        // Waveform Mix 4 electric-blue concave-backed curved arrowheads + gimbal well
         drawJoystickArrows(g);
 
         // Balance & Master Volume italic labels + L/R and 0/10 end ticks
@@ -749,32 +801,27 @@ void ProphetVsPanel::drawRearJackSilkscreen(juce::Graphics& g) const {
 
 void ProphetVsPanel::drawProphetEmblem(juce::Graphics& g) const {
     const float x = upperBlueBar_.getX();
-    const float y = 55.0f;
-#if PVS_TRADEMARK_FREE
-    g.setColour(col::kInkBright);
-    g.setFont(FontStore::get(FontRole::BoldItalic, 30.0f));
-    g.drawText("OpenAM-ProphetVS", juce::Rectangle<float>(x, y, 360.0f, 34.0f),
+    g.setColour(col::kSeqBlueLit);
+    g.fillRoundedRectangle(x, 44.0f, 3.6f, 10.2f, 1.2f);
+    g.setColour(col::kSeqBlueLit);
+    g.setFont(FontStore::get(FontRole::BoldItalic, 10.2f));
+    g.drawText("OPENAM", juce::Rectangle<float>(x + 7.0f, 43.0f, 96.0f, 12.0f),
                juce::Justification::centredLeft, false);
-    g.setColour(col::kInkMain);
-    g.setFont(FontStore::get(FontRole::BoldItalic, 11.0f));
-    g.drawText("DIGITAL VECTOR SYNTHESIZER", juce::Rectangle<float>(x + 2.0f, y + 31.0f, 240.0f, 14.0f),
-               juce::Justification::centredLeft, false);
-#else
-    const auto fProphet = FontStore::get(FontRole::BoldItalic, 34.0f);
-    const auto fVs      = FontStore::get(FontRole::Italic, 34.0f);
+
+    const auto fProphet = FontStore::get(FontRole::BoldItalic, 31.0f);
+    const auto fVs      = FontStore::get(FontRole::Italic, 31.0f);
     g.setColour(col::kInkBright);
     g.setFont(fProphet);
-    g.drawText("Prophet", juce::Rectangle<float>(x, y - 2.0f, 152.0f, 36.0f),
+    g.drawText("Prophet", juce::Rectangle<float>(x, 54.5f, 144.0f, 34.0f),
                juce::Justification::centredLeft, false);
-    const float vsX = x + measureTextWidth(fProphet, "Prophet") + 8.0f;
+    const float vsX = x + measureTextWidth(fProphet, "Prophet") + 7.5f;
     g.setFont(fVs);
-    g.drawText("VS", juce::Rectangle<float>(vsX, y - 2.0f, 64.0f, 36.0f),
+    g.drawText("VS", juce::Rectangle<float>(vsX, 54.5f, 60.0f, 34.0f),
                juce::Justification::centredLeft, false);
     g.setColour(col::kInkMain);
-    g.setFont(FontStore::get(FontRole::BoldItalic, 11.2f));
-    g.drawText("DIGITAL VECTOR SYNTHESIZER", juce::Rectangle<float>(x + 2.0f, y + 31.5f, 240.0f, 14.0f),
+    g.setFont(FontStore::get(FontRole::BoldItalic, 10.6f));
+    g.drawText("DIGITAL VECTOR SYNTHESIZER", juce::Rectangle<float>(x + 2.0f, 88.5f, 240.0f, 13.5f),
                juce::Justification::centredLeft, false);
-#endif
 }
 
 void ProphetVsPanel::drawEnvelopeSchematic(juce::Graphics& g) const {
@@ -851,7 +898,7 @@ void ProphetVsPanel::drawJoystickArrows(juce::Graphics& g) const {
     const auto c = joystickRect_.getCentre();
     const float wellR = 23.0f;
 
-    // 4 Sequential Blue concave-backed curved arrowheads (A left, B top, C right, D bottom)
+    // 4 electric-blue concave-backed curved arrowheads (A left, B top, C right, D bottom)
     static constexpr float kAngles[4] = {
         -juce::MathConstants<float>::halfPi, // A left
         0.0f,                                // B top
@@ -1062,7 +1109,7 @@ void ProphetVsPanel::drawUtilityBar(juce::Graphics& g) const {
     // Bank selector button (strip parenthetical suffixes so title never clips awkwardly)
     const auto& banks = OpenAmProphetVsProcessor::bundledBanks();
     const int activeIdx = snap_.ledCart ? snap_.activeCartBankIdx : snap_.activeBankIdx;
-    juce::String bankLabel = "SCI Factory Set 1";
+    juce::String bankLabel = "VS Factory Set 1";
     if (activeIdx >= 0 && activeIdx < static_cast<int>(banks.size()))
         bankLabel = banks[static_cast<size_t>(activeIdx)].displayName;
     const int parenPos = bankLabel.indexOfChar('(');
@@ -1587,7 +1634,7 @@ void ProphetVsPanel::drawDataEntryPaddle(juce::Graphics& g) const {
 }
 
 void ProphetVsPanel::drawCartridgePortDynamic(juce::Graphics& g) const {
-    // Deep recessed metal slot housing with seated 1986 Sequential Circuits molded RAM Cartridge spine
+    // Deep recessed metal slot housing with seated 1986 molded RAM Cartridge spine
     g.setColour(juce::Colour(0xFF050608));
     g.fillRoundedRectangle(cartPortRect_.reduced(1.0f), 2.0f);
 
@@ -1619,7 +1666,7 @@ void ProphetVsPanel::drawCartridgePortDynamic(juce::Graphics& g) const {
         }
     }
 
-    // Center Sequential electric-blue cartridge spine badge + silkscreened RAM CARTRIDGE legend
+    // Center electric-blue cartridge spine badge + silkscreened RAM CARTRIDGE legend
     const auto badge = cart.reduced(19.0f, 3.0f);
     g.setColour(snap_.ledCart ? col::kSeqBlueLit : col::kSeqBlue);
     g.fillRect(badge.getX(), badge.getY(), badge.getWidth(), 2.8f);
@@ -1805,7 +1852,7 @@ void ProphetVsPanel::drawKeybed(juce::Graphics& g) const {
         g.setColour(juce::Colours::white.withAlpha(held ? 0.16f : 0.42f));
         g.drawLine(kr.getX() + 1.0f, kr.getBottom() - lipH, kr.getRight() - 1.0f, kr.getBottom() - lipH, 0.85f);
 
-        // Refined Sequential-blue subtle active-key indicator lip (replaces loud v1 mint fill)
+        // Refined electric-blue subtle active-key indicator lip (replaces loud v1 mint fill)
         if (held) {
             g.setColour(col::kSeqBlueLit.withAlpha(0.85f));
             g.fillRoundedRectangle(kr.getX() + 3.0f, kr.getBottom() - lipH - 4.0f, kr.getWidth() - 6.0f, 3.0f, 1.2f);
@@ -1906,6 +1953,21 @@ void ProphetVsPanel::paint(juce::Graphics& g) {
     // Collapsible Prophet VS Full Parameter Editor Deck (y = 688..1244)
     if (editorExpanded_)
         editorDeck_.paint(g, snap_, steelTile_, hoverEditorSlot_, dragEditorSlot_, dragMixPt_);
+}
+
+void ProphetVsPanel::resized() {
+    layoutUnisonStrip();
+}
+
+void ProphetVsPanel::layoutUnisonStrip() {
+    unisonStrip_.setBounds(0, 0,
+                           juce::roundToInt(unisonRect_.getWidth()),
+                           juce::roundToInt(unisonRect_.getHeight()));
+    const float sx = static_cast<float>(std::max(1, getWidth())) / static_cast<float>(kLogicalW);
+    const float sy = static_cast<float>(std::max(1, getHeight())) / static_cast<float>(std::max(1, currentLogicalH()));
+    unisonStrip_.setTransform(
+        juce::AffineTransform::translation(unisonRect_.getX(), unisonRect_.getY())
+            .scaled(sx, sy));
 }
 
 int ProphetVsPanel::hitTestSwitch(juce::Point<float> lp) const noexcept {
@@ -2270,7 +2332,7 @@ void ProphetVsPanel::openCartridgeMenu() {
 
 void ProphetVsPanel::openRomChooser() {
     fileChooser_ = std::make_unique<juce::FileChooser>(
-        "Select Sequential Circuits Prophet VS ROM (.bin / .rom / .zip)", juce::File(), "*.bin;*.BIN;*.rom;*.zip");
+        "Select Prophet VS ROM (.bin / .rom / .zip)", juce::File(), "*.bin;*.BIN;*.rom;*.zip");
     fileChooser_->launchAsync(
         juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
         [safe = juce::Component::SafePointer<ProphetVsPanel>(this)](const juce::FileChooser& fc) {

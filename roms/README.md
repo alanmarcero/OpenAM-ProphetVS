@@ -1,6 +1,6 @@
 # Prophet VS Firmware ROMs
 
-Original Sequential Circuits Prophet VS EPROM binaries are **not** distributed in this repository.
+Original Prophet VS EPROM binaries are **not** distributed in this repository.
 
 Place your own legally dumped Prophet VS v1.2 High (MSB / U23) and Low (LSB / U24) 27256 EPROM images (32 KB each) or a pre-interleaved 64 KB ROM image into this folder (or `<Documents>/OpenAM-ProphetVS/roms/`), or load them at runtime via the **LOAD ROM** button:
 

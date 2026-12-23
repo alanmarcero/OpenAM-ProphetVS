@@ -7,9 +7,9 @@
 
 ## 2.0.0
 
-### Picture-Esque 1986 Sequential Circuits Prophet VS Hardware Redesign
-- Complete visual redesign eliminating `v1.0.0` dark UI cards and ahistorical wood cheeks in favor of a 1:1 1986 61-key Sequential Circuits Prophet VS steel chassis clone (`1440 x 688` collapsed default).
-- Folded matte charcoal-black pebble powder-coated steel with fixed-seed deterministic micro-grain, directional 11 o'clock studio shading, twin asymmetric Sequential electric-blue horizontal accent bars, all-italic embedded SIL OFL `Archivo` silkscreen with flush-left switch labels, and optional `-DPVS_TRADEMARK_FREE=ON` build switch.
+### Picture-Esque 1986 Prophet VS Hardware Redesign
+- Complete visual redesign eliminating `v1.0.0` dark UI cards and ahistorical wood cheeks in favor of a 1:1 1986 61-key Prophet VS steel chassis clone (`1440 x 688` collapsed default).
+- Folded matte charcoal-black pebble powder-coated steel with fixed-seed deterministic micro-grain, directional 11 o'clock studio shading, twin asymmetric electric-blue horizontal accent bars, all-italic embedded SIL OFL `Archivo` silkscreen with flush-left switch labels, and `OPENAM` faceplate emblem.
 - Exact 3-row 51-switch Omron B3J hardware matrix (10 pine-teal `0..9` caps, pine-teal `Cartridge`, vermilion `Store`, and 10 uniform round 3 mm ruby-red LED domes), Vector Joystick (`Waveform Mix`) with upward-tapering brushed-aluminum frustum cone on polished chrome gimbal, stacked `Balance` / `Master Volume` knobs, 7-tick `Data Entry` slider, 5-stage Envelope schematic, far-right `Cartridge Port` + 7x7 `Modulation/Control Routing` matrix, and playable 61-key black-felt keybed with vertical Y-axis velocity and 25-key 1:1 QWERTY map (`C3-C5`).
 - Authentic 1986 Pitch Bend and Modulation wheels: smooth semi-gloss solid-black thermoplastic drums with single deep U-shaped concave thumb scoop emerging directly from two narrow rectangular slots cut into the flat matte-black powder-coated steel left cheek block.
 - Multi-tier optical bloom FX across the seafoam-aqua 16x2 EL-backlit LCD (`$E400` bit 11 `BKLT EN`), inline 2-digit slanted ruby-crimson 7-segment `Program` display, and 10 round 3 mm ruby-red switch LED domes.
@@ -21,7 +21,7 @@
 
 ### Pre-Bundled Open-Web Presets & Pure C++17 SysEx Codec
 - Added pure C++17 `sysex/ProphetVsSysex.{h,cpp}` codec supporting 169B single programs, 16,405B All-100 program banks, 12,293B All-32 user-wave banks, `$B808` checksums, `.mid` SMF SysEx extraction, and `.zip` archive extraction (16 MB cap).
-- Pre-bundled 10 verified open-web Prophet VS banks + paired 32-wave user-wave banks + CC0 1.0 `AKWF` 32-wave bank (`presets/`), seeding Internal NVRAM (`SCI Factory Set 1`, `00 ZENNY 1`) and Virtual RAM Cartridge (`SCI Factory ROM Cart Set 2`, `00 NEWRHOAD`) on cold boot. Strictly zero EPROM binaries.
+- Pre-bundled 10 verified open-web Prophet VS banks + paired 32-wave user-wave banks + CC0 1.0 `AKWF` 32-wave bank (`presets/`), seeding Internal NVRAM (`VS Factory Set 1`, `00 ZENNY 1`) and Virtual RAM Cartridge (`VS Factory ROM Cart Set 2`, `00 NEWRHOAD`) on cold boot. Strictly zero EPROM binaries.
 
 ### OS r1.2 / SysEx / Hardware Bug Fixes
 - Fixed `exportCurrentProgramSysex()` to emit authentic 169-byte MSB-first `F0 01 0A <prog> <164 nibbles> F7` from active Internal or Cartridge memory, plus added 100-program bank and 32-wave bank export.
