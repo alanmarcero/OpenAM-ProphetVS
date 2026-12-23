@@ -59,6 +59,7 @@ void ProphetVsEngine::prepare(double sampleRate) {
 
     constexpr double kPi = 3.14159265358979323846;
     mixAlpha_ = static_cast<float>(1.0 - std::exp(-1.0 / (0.0022 * sampleRate_)));
+    gateRelAlpha_ = static_cast<float>(1.0 - std::exp(-1.0 / (0.040 * sampleRate_)));
     // Bilinear 2-pole Butterworth post-CEM5510 reconstruction LPFs (hold -3 dB corner across host rates)
     reconBq_ = makeButterworthLpf(std::min(13800.0, sampleRate_ * 0.42), sampleRate_);
     smoothBq_ = makeButterworthLpf(std::min(14500.0, sampleRate_ * 0.42), sampleRate_);
@@ -276,8 +277,14 @@ void ProphetVsEngine::renderBlock(ProphetVsBoard& board, float* outL, float* out
         float targetMasterR = static_cast<float>(dac.masterVolR) * (1.0f / 22000.0f);
         float targetMute    = board.audioUnmuted() ? 1.0f : 0.0f;
 
-        masterLSmooth_ += mixAlpha_ * (targetMasterL - masterLSmooth_);
-        masterRSmooth_ += mixAlpha_ * (targetMasterR - masterRSmooth_);
+        // OS r1.2 drops $E778/$E77A to 246 (-41.7 dB idle noise-gate) as soon as all 8 digital vcaCv reach 0;
+        // release the master VCA gently during that idle close so analog voice/chorus tails aren't chopped.
+        const uint16_t anyVcaDac = dac.vcaCv[0] | dac.vcaCv[1] | dac.vcaCv[2] | dac.vcaCv[3]
+                                 | dac.vcaCv[4] | dac.vcaCv[5] | dac.vcaCv[6] | dac.vcaCv[7];
+        const float alphaMasterL = (anyVcaDac == 0u && targetMasterL < masterLSmooth_) ? gateRelAlpha_ : mixAlpha_;
+        const float alphaMasterR = (anyVcaDac == 0u && targetMasterR < masterRSmooth_) ? gateRelAlpha_ : mixAlpha_;
+        masterLSmooth_ += alphaMasterL * (targetMasterL - masterLSmooth_);
+        masterRSmooth_ += alphaMasterR * (targetMasterR - masterRSmooth_);
         muteSmooth_    += mixAlpha_ * (targetMute - muteSmooth_);
 
         float yL = chL * masterLSmooth_ * muteSmooth_;

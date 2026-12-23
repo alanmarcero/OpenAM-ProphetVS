@@ -132,6 +132,43 @@ int main() {
         CHECK(std::abs(ll) > 0.3f && std::abs(lr) < 0.01f, "Pan full Left");
         CHECK(std::abs(cl - cr) < 0.02f, "Pan Center balanced");
         CHECK(std::abs(rr) > 0.3f && std::abs(rl) < 0.01f, "Pan full Right");
+
+        // Smooth CEM3379 VCA release tail on abrupt 65535 -> 0 DAC step (Amp R4 = 0)
+        v.prepare(48000.0);
+        constexpr double kTwoPi440 = 2.0 * 3.14159265358979323846 * 440.0 / 48000.0;
+        int smp = 0;
+        while (smp < 2400) {
+            v.process(static_cast<float>(0.5 * std::sin(kTwoPi440 * smp)), 65535, 0, 65535, 32768, l, r);
+            ++smp;
+        }
+        double relFirst = 0.0, relLast = 0.0, relPrev = -1.0, relMaxDrop = 0.0;
+        int relQuietWins = 0;
+        bool relCliff = false;
+        int w = 0;
+        while (w < 30) {
+            double sq = 0.0;
+            int k = 0;
+            while (k < 480) {
+                const float x = static_cast<float>(0.5 * std::sin(kTwoPi440 * smp));
+                v.process(x, 65535, 0, 0, 32768, l, r);
+                sq += 0.5 * (double(l) * l + double(r) * r);
+                ++smp;
+                ++k;
+            }
+            const double wrms = std::sqrt(sq / 480.0);
+            if (w == 0) relFirst = wrms;
+            relLast = wrms;
+            if (wrms > 1.5e-6 && wrms < 5.0e-4) ++relQuietWins;
+            if (relPrev > 0.0126 && wrms < 1.5e-5) relCliff = true;
+            if (relPrev > 0.0 && wrms > 1.5e-5)
+                relMaxDrop = std::max(relMaxDrop, 20.0 * std::log10(relPrev / wrms));
+            relPrev = wrms;
+            ++w;
+        }
+        std::printf("CEM3379 fast release: first=%.4f last=%.7f maxDrop=%.2f dB quietWins=%d\n",
+                    relFirst, relLast, relMaxDrop, relQuietWins);
+        CHECK(relFirst > 0.08 && !relCliff && relMaxDrop < 10.0 && relQuietWins >= 2 && relLast < 1.0e-6,
+              "CEM3379 VCA release glides smoothly through <-66 dB tail to silence");
     }
 
     // 3. Dual Analog BBD Chorus stereo decorrelation & bypass unity
