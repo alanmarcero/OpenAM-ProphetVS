@@ -78,7 +78,7 @@ public:
         g.setColour(pvsui::col::kSeqBlue);
         g.drawRoundedRectangle(bounds.reduced(1.0f), 4.0f, 1.5f);
 
-        // Sequential electric-blue italic header bar
+        // Electric-blue italic header bar
         g.fillRect(2.0f, 2.0f, bounds.getWidth() - 4.0f, 34.0f);
         g.setColour(pvsui::col::kInkBright);
         g.setFont(pvsui::FontStore::get(pvsui::FontRole::BoldItalic, 15.0f));
@@ -271,7 +271,7 @@ private:
 OpenAmProphetVsEditor::OpenAmProphetVsEditor(OpenAmProphetVsProcessor& proc)
     : AudioProcessorEditor(&proc), proc_(proc), panel_(proc) {
     setTitle("OpenAM-ProphetVS Vector Synthesizer");
-    setDescription("Hardware-level 1986 Sequential Circuits Prophet VS emulator with MC68000 CPU and 4x I-625 digital oscillators");
+    setDescription("Hardware-level 1986 Prophet VS emulator with MC68000 CPU and 4x I-625 digital oscillators");
 
     const auto initExt = proc_.getExtendedSettings();
     qwertyEnabled_ = (proc_.wrapperType == juce::AudioProcessor::wrapperType_Standalone) || initExt.qwertyCaptureEnabled;

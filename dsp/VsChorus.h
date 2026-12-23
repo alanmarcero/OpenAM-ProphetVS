@@ -113,7 +113,7 @@ public:
 
         writePos_ = (writePos_ + 1) & mask_;
 
-        // Classic Sequential wet/dry stereo chorus blend
+        // Classic wet/dry stereo chorus blend
         outL = inL * (1.0f - 0.25f * mixLSmooth_) + postL * (0.58f * mixLSmooth_);
         outR = inR * (1.0f - 0.25f * mixRSmooth_) + postR * (0.58f * mixRSmooth_);
     }

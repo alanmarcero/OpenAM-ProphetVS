@@ -11,7 +11,7 @@
 
 namespace pvs {
 
-// Every physical front-panel switch on the Sequential Circuits Prophet VS,
+// Every physical front-panel switch on the Prophet VS,
 // encoded as (row * 8 + bit) matching the 7x8 matrix at $E303..$E30F.
 enum class ButtonId : int {
     // Row 0 ($E303)
@@ -80,7 +80,7 @@ enum class ButtonId : int {
     Key7           = 6 * 8 + 7,
 };
 
-// State of one Sequential custom I-625 Digital Oscillator Chip (one per Osc A/B/C/D,
+// State of one custom I-625 Digital Oscillator Chip (one per Osc A/B/C/D,
 // time-division multiplexed across all 8 voices).
 struct I625ChipState {
     // 2 banks (Voices 0..3 vs 4..7) x 4 octave tables (step 1,2,4,8) x 128 samples (12-bit signed)
@@ -114,7 +114,7 @@ struct DacBankState {
     uint16_t masterVolR = 0;                          // $E77A: Master Output Right
 };
 
-// Complete Sequential Circuits Prophet VS hardware mainboard emulator.
+// Complete Prophet VS hardware mainboard emulator.
 class ProphetVsBoard : public Bus68k {
 public:
     static constexpr double kCpuClockHz    = 8000000.0;              // 8.000 MHz MC68000

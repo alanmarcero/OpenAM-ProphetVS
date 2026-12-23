@@ -416,7 +416,7 @@ void ProphetVsEditorDeck::drawCardFrame(juce::Graphics& g, const CardBox& card) 
     g.setColour(juce::Colour(0xFF0A0C0E));
     g.drawRoundedRectangle(r.reduced(0.5f), 3.0f, 1.0f);
 
-    // Sequential electric-blue italic uppercase group header bar
+    // Electric-blue italic uppercase group header bar
     const auto hdr = juce::Rectangle<float>(r.getX() + 1.0f, r.getY() + 1.0f, r.getWidth() - 2.0f, 15.0f);
     juce::ColourGradient hdrGrad(col::kSeqBlueLit, hdr.getX(), hdr.getY(),
                                  col::kSeqBlueDark, hdr.getX(), hdr.getBottom(), false);
@@ -833,7 +833,7 @@ void ProphetVsEditorDeck::paint(juce::Graphics& g,
         g.fillRect(deckRect);
     }
 
-    // Bolted Sequential steel seam + electric-blue trim bar + live hover readout strip (y = 688..712)
+    // Bolted steel seam + electric-blue trim bar + live hover readout strip (y = 688..712)
     g.setColour(juce::Colour(0xFF0B0D10));
     g.fillRect(0.0f, kDeckTopY, 1440.0f, 2.0f);
     g.setColour(col::kSeqBlue);

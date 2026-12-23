@@ -220,7 +220,8 @@ bool runUiVerificationSuite() {
         { "RoutingMatrix", panel.getRoutingMatrixRect() },
         { "PitchWheel", panel.getPitchWheelRect() },
         { "ModWheel", panel.getModWheelRect() },
-        { "Keybed", panel.getKeybedRect() }
+        { "Keybed", panel.getKeybedRect() },
+        { "Unison", panel.getUnisonRect() }
     };
     for (size_t i = 0; i < faceplateRegions.size(); ++i) {
         for (size_t j = i + 1; j < faceplateRegions.size(); ++j) {

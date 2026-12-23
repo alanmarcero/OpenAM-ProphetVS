@@ -10,7 +10,7 @@
 
 namespace pvsui {
 
-// Shared 1986 Sequential Circuits Prophet VS studio lighting & material palette.
+// Shared 1986 Prophet VS studio lighting & material palette.
 inline constexpr float kLightX = -0.354f;
 inline constexpr float kLightY = -0.612f;
 inline constexpr float kLightZ = 0.707f;

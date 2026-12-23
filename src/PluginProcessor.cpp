@@ -109,31 +109,31 @@ const std::vector<OpenAmProphetVsProcessor::BundledBankDescriptor>& OpenAmProphe
             false, false
         },
         {
-            "sci_factory_set1", "SCI Factory Set 1 (Internal)",
+            "sci_factory_set1", "VS Factory Set 1 (Internal)",
             pvspresets::sci_factory_set1_patches_syx, size_t(pvspresets::sci_factory_set1_patches_syxSize),
             pvspresets::sci_factory_set1_waves_syx, size_t(pvspresets::sci_factory_set1_waves_syxSize),
             false, false
         },
         {
-            "sci_factory_rom_cart", "SCI Factory ROM Cart (Set 2)",
+            "sci_factory_rom_cart", "VS Factory ROM Cart (Set 2)",
             pvspresets::sci_factory_rom_cart_patches_syx, size_t(pvspresets::sci_factory_rom_cart_patches_syxSize),
             pvspresets::sci_factory_rom_cart_waves_syx, size_t(pvspresets::sci_factory_rom_cart_waves_syxSize),
             false, false
         },
         {
-            "sci_factory_cart1", "SCI Factory Cart #1",
+            "sci_factory_cart1", "VS Factory Cart #1",
             pvspresets::sci_factory_cart1_patches_syx, size_t(pvspresets::sci_factory_cart1_patches_syxSize),
             nullptr, 0u,
             false, false
         },
         {
-            "sci_midi_set5", "Sequential MIDI Set #5",
+            "sci_midi_set5", "VS MIDI Set #5",
             pvspresets::sci_midi_set5_patches_syx, size_t(pvspresets::sci_midi_set5_patches_syxSize),
             pvspresets::sci_midi_set3_5_waves_syx, size_t(pvspresets::sci_midi_set3_5_waves_syxSize),
             false, false
         },
         {
-            "sci_midi_set3", "Sequential MIDI Set #3",
+            "sci_midi_set3", "VS MIDI Set #3",
             pvspresets::sci_midi_set3_patches_syx, size_t(pvspresets::sci_midi_set3_patches_syxSize),
             pvspresets::sci_midi_set3_5_waves_syx, size_t(pvspresets::sci_midi_set3_5_waves_syxSize),
             false, false
@@ -195,6 +195,7 @@ OpenAmProphetVsProcessor::OpenAmProphetVsProcessor()
     ccMasterVol_ = midiCc_.findEntry("masterVol");
     ccStereoBal_ = midiCc_.findEntry("stereoBal");
     ccAuthenticDac_ = midiCc_.findEntry("authenticDac");
+    unisonRefs_.bind(apvts_);
 
     userBanksRoot_ = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
                          .getChildFile("Alan Marcero")
@@ -245,7 +246,7 @@ bool OpenAmProphetVsProcessor::isButtonHeldForTesting(pvs::ButtonId btn) const {
 }
 
 void OpenAmProphetVsProcessor::seedDefaultPreBundledBanksLocked() {
-    // Seed Internal NVRAM with clean SCI Factory Set 1 + Factory Waves (00 ZENNY 1).
+    // Seed Internal NVRAM with default Bank A + User Waves.
     const auto& banks = bundledBanks();
     std::array<uint8_t, pvs::kProgramBankBytes> intBank{};
     std::array<uint8_t, pvs::kWaveBankBytes> intWaves{};
@@ -254,7 +255,7 @@ void OpenAmProphetVsProcessor::seedDefaultPreBundledBanksLocked() {
     if (pvs::decodeWaveBankSysex(static_cast<const uint8_t*>(banks[0].waveSyx), banks[0].waveSyxSize, intWaves))
         board_.loadWaveBank(intWaves.data(), false);
 
-    // Seed Virtual RAM Cartridge with SCI Factory ROM Cart Set 2 + ROM Cart Waves (00 NEWRHOAD).
+    // Seed Virtual RAM Cartridge with VS Factory Set 1 + Factory Waves (00 ZENNY 1).
     std::array<uint8_t, pvs::kProgramBankBytes> cartBank{};
     std::array<uint8_t, pvs::kWaveBankBytes> cartWaves{};
     if (pvs::decodeProgramBankSysex(static_cast<const uint8_t*>(banks[1].patchSyx), banks[1].patchSyxSize, cartBank))
@@ -375,6 +376,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenAmProphetVsProcessor::cr
             })));
     }
     layout.add(std::move(synthGroup));
+    layout.add(suite::createAnalogUnisonParamGroup());
 
     return layout;
 }
@@ -806,6 +808,7 @@ void OpenAmProphetVsProcessor::prepareToPlay(double sampleRate, int /*samplesPer
         std::lock_guard<std::mutex> lock(hwMutex_);
         sampleRate_ = std::max(8000.0, sampleRate);
         engine_.prepare(sampleRate_);
+        analogUnison_.prepare(sampleRate_);
         safetyLimiter_.prepare(sampleRate_);
         safetyLimiter_.setMode(effectiveLimiterMode(extSettings_.rt));
         latency = safetyLimiter_.latencySamples();
@@ -816,7 +819,10 @@ void OpenAmProphetVsProcessor::prepareToPlay(double sampleRate, int /*samplesPer
     setLatencySamples(latency);
 }
 
-void OpenAmProphetVsProcessor::releaseResources() {}
+void OpenAmProphetVsProcessor::releaseResources() {
+    std::lock_guard<std::mutex> lock(hwMutex_);
+    analogUnison_.reset();
+}
 
 void OpenAmProphetVsProcessor::releaseTrackedMidiNotesLocked(int channelFilter) {
     const int chStart = (channelFilter >= 0 && channelFilter < 16) ? channelFilter : 0;
@@ -863,6 +869,7 @@ void OpenAmProphetVsProcessor::reset() {
     board_.sendMidiIn(cc120, 3);
     board_.sendMidiIn(cc123, 3);
     midiOutFramer_.reset();
+    analogUnison_.reset();
     safetyLimiter_.reset();
 }
 
@@ -1117,6 +1124,7 @@ void OpenAmProphetVsProcessor::drainUiCommandsLocked() {
                 const uint8_t cc123[3] = { 0xB0u, 123u, 0u };
                 board_.sendMidiIn(cc120, 3);
                 board_.sendMidiIn(cc123, 3);
+                analogUnison_.reset();
                 midiCc_.clearPerformance();
                 break;
             }
@@ -1308,6 +1316,7 @@ void OpenAmProphetVsProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                 releaseTrackedMidiNotesLocked(static_cast<int>(chNib));
                 if (cc == 120) {
                     board_.setSustainPedal(false);
+                    analogUnison_.reset();
                     safetyLimiter_.reset();
                 }
                 const uint8_t rawCc[3] = { static_cast<uint8_t>(0xB0u | chNib), static_cast<uint8_t>(cc), 0u };
@@ -1443,6 +1452,8 @@ void OpenAmProphetVsProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
 
     if (rendered < numSamples)
         engine_.renderBlock(board_, outL + rendered, outR + rendered, numSamples - rendered);
+
+    analogUnison_.process(outL, outR, numSamples, unisonRefs_.read());
 
     safetyLimiter_.setMasterVolumeDb(rt.masterVolumeDb);
     safetyLimiter_.setMode(effectiveLimiterMode(rt));
@@ -1874,8 +1885,13 @@ void OpenAmProphetVsProcessor::applyPatchStateTree(const juce::ValueTree& tree) 
     const bool keepMaster = extSettings_.rt.lockMasterSection || midiCc_.isLocked("masterVol");
     const auto* masterRaw = apvts_.getRawParameterValue("masterVol");
     const float prevMasterVol = masterRaw != nullptr ? masterRaw->load() : masterVol_;
-    if (auto apvtsTree = tree.getChildWithName(apvts_.state.getType()); apvtsTree.isValid())
+    if (auto apvtsTree = tree.getChildWithName(apvts_.state.getType()); apvtsTree.isValid()) {
+        const auto apvtsXml = apvtsTree.createXml();
         apvts_.replaceState(apvtsTree.createCopy());
+        suite::resetMissingUnisonParams(apvts_, apvtsXml.get());
+    } else {
+        suite::resetMissingUnisonParams(apvts_, nullptr);
+    }
     joyX_ = static_cast<float>(tree.getProperty("joyX", 0.0));
     joyY_ = static_cast<float>(tree.getProperty("joyY", 0.0));
     modWheel_ = static_cast<float>(tree.getProperty("modWheel", 0.0));
@@ -1993,8 +2009,13 @@ void OpenAmProphetVsProcessor::setStateInformation(const void* data, int sizeInB
                 board_.loadCartRam(bytes, cb->getSize());
         }
 
-        if (auto apvtsTree = root.getChildWithName(apvts_.state.getType()); apvtsTree.isValid())
+        if (auto apvtsTree = root.getChildWithName(apvts_.state.getType()); apvtsTree.isValid()) {
+            const auto apvtsXml = apvtsTree.createXml();
             apvts_.replaceState(apvtsTree.createCopy());
+            suite::resetMissingUnisonParams(apvts_, apvtsXml.get());
+        } else {
+            suite::resetMissingUnisonParams(apvts_, nullptr);
+        }
 
         joyX_ = static_cast<float>(root.getProperty("joyX", 0.0));
         joyY_ = static_cast<float>(root.getProperty("joyY", 0.0));
@@ -2295,7 +2316,7 @@ void OpenAmProphetVsProcessor::mutateCurrentPatch(float amount) {
     suite::PatchBankManager::mutateApvtsParameters(
         apvts_, amount,
         [this](const juce::String& id) { return midiCc_.isLocked(id); },
-        [](const juce::String& id) { return id == "masterVol" || id == "authenticDac"; },
+        [](const juce::String& id) { return id == "masterVol" || id == "authenticDac" || id.startsWith("openam_unison_"); },
         static_cast<uint32_t>(juce::Time::getHighResolutionTicks()));
     {
         std::lock_guard<std::mutex> lock(hwMutex_);

@@ -1,4 +1,4 @@
-# OpenAM-ProphetVS — Hardware-Level 1986 Sequential Circuits Prophet VS Emulator
+# OpenAM-ProphetVS — Hardware-Level 1986 Prophet VS Emulator
 cmake_minimum_required(VERSION 3.22)
 
 if(APPLE)
@@ -221,6 +221,9 @@ if(PVS_BUILD_PLUGIN)
             juce::juce_gui_extra
             $<$<PLATFORM_ID:Linux>:atomic>
             juce::juce_recommended_config_flags)
+        if(MSVC)
+            target_link_options(OpenAmPvsShot PRIVATE /STACK:16777216)
+        endif()
         add_test(NAME pvs_ui_suite_checks COMMAND OpenAmPvsShot --demo --norom --test-ui)
     endif()
 endif()

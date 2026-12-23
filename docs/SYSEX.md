@@ -2,7 +2,7 @@
 
 ## 1. OS r1.2 SysEx Wire Format (`sysex/ProphetVsSysex.h/.cpp`)
 
-Verified against Sequential Circuits Prophet VS OS r1.2 (`loc_4BF6`, `sub_57E2`, `loc_4B7A`). All packed binary bytes are transmitted as **two 4-bit nibbles, MSB nibble FIRST** (`(b >> 4) & 0x0F`, then `b & 0x0F`).
+Verified against Prophet VS OS r1.2 (`loc_4BF6`, `sub_57E2`, `loc_4B7A`). All packed binary bytes are transmitted as **two 4-bit nibbles, MSB nibble FIRST** (`(b >> 4) & 0x0F`, then `b & 0x0F`).
 
 | Message | Exact Length | Wire Framing | Memory Target |
 |---|---|---|---|
@@ -40,7 +40,7 @@ Every bundled `.syx` file in `presets/` was downloaded, validated (`F0 01 0A` he
 
 | File | Size | SHA-256 | Source URL | Notes |
 |---|---|---|---|---|
-| `sci_factory_set1_patches.syx` | 16,405 B | `3760a24f0021d50f4c23e7845afb46f566519985abe5b74ff8d332faf9e5d221` | `https://www.vintagesynth.com/sites/default/files/2017-05/allphil.zip` (`Set1.mid`) / `juvation/vectorsurgeon/patches/Yahoo_Group_EdLib_Banks/VS Factory Bank - SET 1.syx` | Default Internal NVRAM (`0/100` user waves). Clean dump: `#31 ELFIN`, `#33 CHIFF 1` Osc B=`32`. Contains SCI's 8 original `>99` legacy bytes across slots `12, 42, 93, 98, 99` (decoded safely). |
+| `sci_factory_set1_patches.syx` | 16,405 B | `3760a24f0021d50f4c23e7845afb46f566519985abe5b74ff8d332faf9e5d221` | `https://www.vintagesynth.com/sites/default/files/2017-05/allphil.zip` (`Set1.mid`) / `juvation/vectorsurgeon/patches/Yahoo_Group_EdLib_Banks/VS Factory Bank - SET 1.syx` | Default Internal NVRAM (`0/100` user waves). Clean dump: `#31 ELFIN`, `#33 CHIFF 1` Osc B=`32`. Contains 8 original `>99` legacy bytes across slots `12, 42, 93, 98, 99` (decoded safely). |
 | `sci_factory_set1_waves.syx` | 12,293 B | `8e020c442b1d2c7d5c10738bb9b539373843c2bfbff1ebe3317b3a6457fe457f` | `https://raw.githubusercontent.com/juvation/vectorsurgeon/master/patches/Yahoo_Group_25_Banks/Factory_Patch__wave_data.syx` | Paired Default Internal User Waves (`31/32` unique). |
 | `sci_factory_rom_cart_patches.syx` | 16,405 B | `78cd6a59874ac7a5dd6b1007dd03a075fa25e7e0c1bac326b8f6711ab30e6b95` | `https://raw.githubusercontent.com/juvation/vectorsurgeon/master/patches/rom-cart-patches.syx` (identical to `allphil.zip` `Set2.mid`) | Default Virtual RAM Cartridge (`9/100` user waves). |
 | `sci_factory_rom_cart_waves.syx` | 12,293 B | `0ca4375f5bd33febd1b2bcfafe6c98ad74ae0c3349b69eb1c626e30d5ec8d45f` | `https://raw.githubusercontent.com/juvation/vectorsurgeon/master/patches/rom-cart-waves.syx` | Paired Default Virtual RAM Cartridge Waves (`29/32` unique). |

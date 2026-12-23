@@ -5,6 +5,8 @@
 #include "../sysex/ProphetVsSysex.h"
 #include "ProphetVsParams.h"
 #include "suite/AbSlots.h"
+#include "suite/AnalogUnisonEnsemble.h"
+#include "suite/AnalogUnisonStrip.h"
 #include "suite/ExtendedSettings.h"
 #include "suite/ExtendedSettingsDialog.h"
 #include "suite/LastSessionState.h"
@@ -311,6 +313,8 @@ private:
     suite::ExtendedSettings extSettings_;
     mutable suite::TripleBuffer<suite::RtSettings> rtSettings_;
     suite::MtsEspClient mtsEsp_;
+    suite::AnalogUnisonEnsemble analogUnison_;
+    suite::AnalogUnisonParamRefs unisonRefs_;
     suite::SafetyLimiter safetyLimiter_;
     // Prophet VS bank (16,405 B) and wave (12,293 B) dumps require > 8192 B capacity.
     suite::MidiOutFramer<32768> midiOutFramer_;
@@ -324,7 +328,7 @@ private:
     std::string loadedRomSha256_;
     uint32_t loadedRomCrc32_ = 0;
 
-    // Active pre-bundled bank indices (0 = SCI Factory Set 1, 1 = SCI Factory ROM Cart Set 2).
+    // Active pre-bundled bank indices (0 = Alan M Bank A, 1 = VS Factory Set 1).
     int activeBankIdx_ = 0;
     int activeCartBankIdx_ = 1;
 
