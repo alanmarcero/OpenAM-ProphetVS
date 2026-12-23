@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.3
+
+### Added & Fixed
+- Added Analog Unison ensemble strip with front-panel controls and removed manufacturer brand names across UI and docs.
+- Smoothed `CEM3379` VCA release RC and master noise-gate turn-off fade for clean fade-out to silence.
+
 ## 2.0.1
 
 ### Fixed
