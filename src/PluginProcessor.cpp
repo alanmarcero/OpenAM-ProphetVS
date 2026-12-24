@@ -891,7 +891,10 @@ void OpenAmProphetVsProcessor::applySynthParamLocked(pvsparams::ParamId id, int 
     // Mirror straight into edit buffer so UI/snapshot stays instant even before 68000 ACIA drains.
     auto buf = board_.captureEditBuffer();
     pvsparams::writeParamToWorkRam(s, buf.data(), clamped);
-    board_.restoreEditBuffer(buf);
+    if (board_.romLoaded() && !s.stockNrpnNoOp)
+        board_.deferEditBuffer(buf);
+    else
+        board_.restoreEditBuffer(buf);
 
     if (!board_.romLoaded()) {
         if (id == pvsparams::ParamId::ChorusMode || id == pvsparams::ParamId::KbMode)

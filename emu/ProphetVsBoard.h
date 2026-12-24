@@ -206,12 +206,13 @@ public:
     }
     std::array<uint8_t, 116> captureEditBuffer() const noexcept {
         std::array<uint8_t, 116> out{};
-        for (size_t i = 0; i < out.size(); ++i) out[i] = workRam_[i];
+        for (size_t i = 0; i < out.size(); ++i)
+            out[i] = deferredEdit_[i].pending ? deferredEdit_[i].value : workRam_[i];
         return out;
     }
-    void restoreEditBuffer(const std::array<uint8_t, 116>& buf) noexcept {
-        for (size_t i = 0; i < buf.size(); ++i) workRam_[i] = buf[i];
-    }
+    void restoreEditBuffer(const std::array<uint8_t, 116>& buf) noexcept { writeEditBuffer(buf, false); }
+    // OS r1.2 ignores an NRPN value that is already in RAM.
+    void deferEditBuffer(const std::array<uint8_t, 116>& buf) noexcept { writeEditBuffer(buf, true); }
     void syncNoRomLeds() noexcept;
     void setWorkRamByte(uint16_t addr, uint8_t val) noexcept { workRam_[addr & 0x0FFFu] = val; }
 
@@ -263,6 +264,8 @@ public:
     void     write16(uint32_t addr, uint16_t val) override;
 
 private:
+    void writeEditBuffer(const std::array<uint8_t, 116>& buf, bool defer) noexcept;
+    int midiInRingFill() const { return (workRamWord(0xCAB0) - workRamWord(0xCAB2)) & 0xFF; }
     void updateIrqLine();
     void handleDacWrite(uint32_t offset, uint16_t val);
     void handleI625WriteWord(uint32_t offset, uint16_t val);
@@ -278,6 +281,12 @@ private:
     std::array<uint8_t, kWorkRamSize> workRam_{};
     std::array<uint8_t, kCartRamSize> cartRam_{};
     bool romLoaded_ = false;
+
+    struct DeferredEditByte { bool pending = false; uint8_t value = 0; uint8_t before = 0; };
+    std::array<DeferredEditByte, 116> deferredEdit_{};
+    // OS r1.2 writes an NRPN value up to 18.5k cycles after MIDI In is idle.
+    static constexpr int kMidiInSettleCycles = 65536;
+    int midiInIdleCycles_ = 0;
 
     std::array<I625ChipState, 4> i625_{};
     DacBankState dac_{};

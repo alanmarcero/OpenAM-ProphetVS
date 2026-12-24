@@ -110,6 +110,7 @@ bool ProphetVsBoard::loadRomInterleaved(const uint8_t* rom64k, size_t len) {
 
 void ProphetVsBoard::reset(bool initFactoryIfInvalid) {
     workRam_.fill(0);
+    deferredEdit_.fill({});
     lcd_.reset();
     acia_.reset();
     for (auto& chip : i625_) chip = I625ChipState{};
@@ -178,7 +179,7 @@ int ProphetVsBoard::stepCycles(int cpuCycles) {
             }
             // OS r1.2 keeps MIDI In in a 256-byte ring (head $CAB0, tail $CAB2) and loses all of it on overflow.
             // Hold new bytes in the ACIA queue while the ring is half full.
-            acia_.stepCycles(c, ((workRamWord(0xCAB0) - workRamWord(0xCAB2)) & 0xFF) >= 128);
+            acia_.stepCycles(c, midiInRingFill() >= 128);
         }
         // Update momentary button release timers
         for (int i = 0; i < 56; ++i) {
@@ -193,8 +194,36 @@ int ProphetVsBoard::stepCycles(int cpuCycles) {
         }
         totalExecuted += executed;
         remaining -= executed;
+        const bool midiInIdle = acia_.pendingRxCount() == 0 && midiInRingFill() == 0;
+        midiInIdleCycles_ = midiInIdle ? std::min(midiInIdleCycles_ + executed, kMidiInSettleCycles) : 0;
+    }
+    for (size_t i = 0; i < deferredEdit_.size(); ++i) {
+        auto& d = deferredEdit_[i];
+        if (!d.pending)
+            continue;
+        if (workRam_[i] != d.before)
+            d.pending = false;
+        else if (midiInIdleCycles_ >= kMidiInSettleCycles) {
+            workRam_[i] = d.value;
+            d.pending = false;
+        }
     }
     return totalExecuted;
+}
+
+void ProphetVsBoard::writeEditBuffer(const std::array<uint8_t, 116>& buf, bool defer) noexcept {
+    const auto shown = captureEditBuffer();
+    for (size_t i = 0; i < buf.size(); ++i) {
+        if (buf[i] == shown[i])
+            continue;
+        auto& d = deferredEdit_[i];
+        if (defer)
+            d = { true, buf[i], d.pending ? d.before : workRam_[i] };
+        else {
+            workRam_[i] = buf[i];
+            d.pending = false;
+        }
+    }
 }
 
 void ProphetVsBoard::setButtonHeld(ButtonId btn, bool held) {
@@ -295,6 +324,8 @@ void ProphetVsBoard::selectProgram(int prog0to99) {
         selectProgramNoRom(p, ledCart());
         return;
     }
+    // The new program replaces deferred edits.
+    deferredEdit_.fill({});
     // Send MIDI Program Change on current receive channel so firmware runs $3CA8.
     const uint8_t ch = nvram_[0x3813] & 0x0Fu;
     const uint8_t msg[2] = { static_cast<uint8_t>(0xC0u | ch), static_cast<uint8_t>(p) };
