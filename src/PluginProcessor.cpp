@@ -708,7 +708,7 @@ bool OpenAmProphetVsProcessor::exportCurrentProgramSysex(const juce::File& file,
     const int prog = std::clamp(board_.currentProgram(), 0, 99);
     const bool fromCart = board_.ledCart();
     if (patchDirty_.load(std::memory_order_relaxed)) {
-        const auto editBuf = board_.captureEditBuffer();
+        const auto editBuf = latestEditBufferLocked();
         board_.packProgramToBank(prog, fromCart, editBuf);
     }
     const auto packed = board_.exportPackedProgram(prog, fromCart);
@@ -907,9 +907,25 @@ void OpenAmProphetVsProcessor::applySynthParamLocked(pvsparams::ParamId id, int 
     patchDirty_.store(true, std::memory_order_relaxed);
 }
 
+int OpenAmProphetVsProcessor::apvtsSynthValue(size_t index) const {
+    const auto& s = pvsparams::allParams()[index];
+    return pvsparams::clampParam(s, static_cast<int>(std::lround(MidiCcMapping::valueForEntry(synthCcEntries_[index]))));
+}
+
+std::array<uint8_t, 116> OpenAmProphetVsProcessor::latestEditBufferLocked() const {
+    auto buf = board_.captureEditBuffer();
+    const auto& specs = pvsparams::allParams();
+    for (size_t i = 0; i < specs.size(); ++i) {
+        const int v = apvtsSynthValue(i);
+        if (v != lastApvtsSynthVal_[i])
+            pvsparams::writeParamToWorkRam(specs[i], buf.data(), v);
+    }
+    return buf;
+}
+
 std::vector<std::pair<pvsparams::ParamId, int>> OpenAmProphetVsProcessor::captureLockedSynthParamsLocked() const {
     std::vector<std::pair<pvsparams::ParamId, int>> out;
-    const auto buf = board_.captureEditBuffer();
+    const auto buf = latestEditBufferLocked();
     for (const auto& s : pvsparams::allParams()) {
         if (!midiCc_.isLocked(s.apvtsId))
             continue;
@@ -1146,7 +1162,9 @@ void OpenAmProphetVsProcessor::drainUiCommandsLocked() {
                 break;
             }
             case UiCmd::Type::SetSynthParam: {
-                if (cmd.i1 >= 0 && static_cast<size_t>(cmd.i1) < pvsparams::kParamCount)
+                // syncApvtsToBoardLocked sends an APVTS-held value when MIDI In is idle.
+                const bool waitForSync = cmd.f1 != 0.0f && board_.romLoaded() && !board_.midiInIdle();
+                if (cmd.i1 >= 0 && static_cast<size_t>(cmd.i1) < pvsparams::kParamCount && !waitForSync)
                     applySynthParamLocked(static_cast<pvsparams::ParamId>(cmd.i1), cmd.i2);
                 break;
             }
@@ -1203,10 +1221,9 @@ void OpenAmProphetVsProcessor::syncApvtsToBoardLocked() {
         return;
     const auto& specs = pvsparams::allParams();
     for (size_t i = 0; i < specs.size(); ++i) {
-        const auto& s = specs[i];
-        const int v = pvsparams::clampParam(s, static_cast<int>(std::lround(MidiCcMapping::valueForEntry(synthCcEntries_[i]))));
+        const int v = apvtsSynthValue(i);
         if (v != lastApvtsSynthVal_[i])
-            applySynthParamLocked(s.id, v);
+            applySynthParamLocked(specs[i].id, v);
     }
 }
 
@@ -1558,7 +1575,7 @@ void OpenAmProphetVsProcessor::updateSnapshotLocked() {
     s.pressure = pressure_;
     s.authenticDac = authenticDac_;
 
-    s.editRam = board_.captureEditBuffer();
+    s.editRam = latestEditBufferLocked();
     const auto& specs = pvsparams::allParams();
     for (size_t i = 0; i < specs.size(); ++i)
         s.paramValues[i] = pvsparams::readParamFromWorkRam(specs[i], s.editRam.data());
@@ -1793,7 +1810,7 @@ void OpenAmProphetVsProcessor::uiSetOscWave(int oscIdx, int waveNum) {
 void OpenAmProphetVsProcessor::uiSetSynthParam(pvsparams::ParamId id, int rawVal, bool notifyHost) {
     const auto& s = pvsparams::spec(id);
     const int clamped = pvsparams::clampParam(s, rawVal);
-    enqueueCmd({ UiCmd::Type::SetSynthParam, static_cast<int>(id), clamped, 0.0f, 0.0f });
+    enqueueCmd({ UiCmd::Type::SetSynthParam, static_cast<int>(id), clamped, notifyHost ? 1.0f : 0.0f, 0.0f });
     if (notifyHost)
         setParamSilently(apvts_, s.apvtsId, static_cast<float>(clamped));
 
@@ -1879,7 +1896,7 @@ juce::ValueTree OpenAmProphetVsProcessor::capturePatchStateTree() {
     root.setProperty("masterVol", masterVol_, nullptr);
     root.setProperty("stereoBal", stereoBal_, nullptr);
     root.setProperty("authenticDac", authenticDac_, nullptr);
-    const auto editBuf = board_.captureEditBuffer();
+    const auto editBuf = latestEditBufferLocked();
     root.setProperty("editBuf", juce::MemoryBlock(editBuf.data(), editBuf.size()), nullptr);
     root.addChild(apvts_.copyState(), -1, nullptr);
     return root;
@@ -1948,7 +1965,7 @@ void OpenAmProphetVsProcessor::getStateInformation(juce::MemoryBlock& destData) 
     root.setProperty("editorHeight", savedEditorH_.load(std::memory_order_relaxed), nullptr);
     root.setProperty("nvram", juce::MemoryBlock(board_.nvram().data(), board_.nvram().size()), nullptr);
     root.setProperty("cartRam", juce::MemoryBlock(board_.cartRam().data(), board_.cartRam().size()), nullptr);
-    const auto editBuf = board_.captureEditBuffer();
+    const auto editBuf = latestEditBufferLocked();
     root.setProperty("editBuf", juce::MemoryBlock(editBuf.data(), editBuf.size()), nullptr);
 
     root.addChild(apvts_.copyState(), -1, nullptr);

@@ -292,6 +292,9 @@ private:
     void applySynthParamLocked(pvsparams::ParamId id, int rawVal);
     void syncApvtsToBoardLocked();
     void syncBoardEditBufferToApvtsLocked();
+    int apvtsSynthValue(size_t index) const;
+    // Includes the APVTS values not yet sent to the board.
+    std::array<uint8_t, 116> latestEditBufferLocked() const;
     std::vector<std::pair<pvsparams::ParamId, int>> captureLockedSynthParamsLocked() const;
     void restoreLockedSynthParamsLocked(const std::vector<std::pair<pvsparams::ParamId, int>>& saved);
     void handleNoRomButtonTapLocked(pvs::ButtonId btn);

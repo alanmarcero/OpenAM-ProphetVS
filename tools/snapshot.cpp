@@ -965,6 +965,21 @@ bool runStuckNoteChecks() {
         std::cout << "  Note-off after 200 Osc A Wave edits: below -60 dBFS after " << tail << " s.\n";
         if (tail > 0.2)
             return fail("Osc A Wave automation delayed the note-off");
+
+        // PVS-c2: a note-off after an Osc A Wave editor drag waits for one wave change at most.
+        midi.addEvent(on(48), 0);
+        render(40, none);
+        midi.addEvent(off(48), 0);
+        const double quietTail = render(100, none);
+        midi.addEvent(on(48), 0);
+        render(188, [&](int b) {
+            if (b % 3 != 0) proc.uiSetSynthParam(pvsparams::ParamId::OscAWave, b * 37 % 128, true);
+        });
+        midi.addEvent(off(48), 0);
+        const double dragWait = render(400, none) - quietTail;
+        std::cout << "  Note-off after a 2 s editor drag of Osc A Wave waits " << dragWait * 1000.0 << " ms.\n";
+        if (dragWait > 0.1)
+            return fail("An editor drag of Osc A Wave delayed the note-off");
     }
 
     std::cout << "  [PASS] Stuck-note checks (" << (rom ? "ROM" : "no ROM") << ").\n";
