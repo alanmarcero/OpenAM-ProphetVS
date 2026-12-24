@@ -194,8 +194,7 @@ int ProphetVsBoard::stepCycles(int cpuCycles) {
         }
         totalExecuted += executed;
         remaining -= executed;
-        const bool midiInIdle = acia_.pendingRxCount() == 0 && midiInRingFill() == 0;
-        midiInIdleCycles_ = midiInIdle ? std::min(midiInIdleCycles_ + executed, kMidiInSettleCycles) : 0;
+        midiInIdleCycles_ = midiInIdle() ? std::min(midiInIdleCycles_ + executed, kMidiInSettleCycles) : 0;
     }
     for (size_t i = 0; i < deferredEdit_.size(); ++i) {
         auto& d = deferredEdit_[i];

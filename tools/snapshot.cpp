@@ -955,6 +955,16 @@ bool runStuckNoteChecks() {
         }
         if (!changed)
             return fail("Amp Rate 4 edits did not change the release");
+
+        // PVS-c1: Osc A Wave automation does not delay a note-off.
+        setRaw("ampRate4", 0.0f);
+        midi.addEvent(on(48), 0);
+        render(200, [&](int b) { setRaw("oscWaveA", static_cast<float>(b * 37 % 128)); });
+        midi.addEvent(off(48), 0);
+        const double tail = render(400, none);
+        std::cout << "  Note-off after 200 Osc A Wave edits: below -60 dBFS after " << tail << " s.\n";
+        if (tail > 0.2)
+            return fail("Osc A Wave automation delayed the note-off");
     }
 
     std::cout << "  [PASS] Stuck-note checks (" << (rom ? "ROM" : "no ROM") << ").\n";

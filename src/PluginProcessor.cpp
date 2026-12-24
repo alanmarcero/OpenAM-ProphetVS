@@ -1198,6 +1198,9 @@ void OpenAmProphetVsProcessor::syncApvtsToBoardLocked() {
     }
 
     // Bridge all 143 synthesis & routing APVTS parameters via OS r1.2 scaled NRPN (or workRam).
+    // Notes wait behind NRPNs that OS r1.2 has not read.
+    if (board_.romLoaded() && !board_.midiInIdle())
+        return;
     const auto& specs = pvsparams::allParams();
     for (size_t i = 0; i < specs.size(); ++i) {
         const auto& s = specs[i];
