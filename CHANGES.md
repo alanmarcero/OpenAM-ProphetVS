@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.0.4
+
+### Fixed
+- In ROM mode, edits from the host, the editor and automation lanes change the sound at once. Before, OS r1.2 ignored them until the program was loaded again.
+- The plugin reports a 716 s tail, which covers the slowest amp release, so offline bounces keep the whole release.
+- A note-off that the host sends in an empty (zero-sample) block now ends the note.
+- Voice panning follows the CEM3379 linear pan law, so a centered voice is no longer 3 dB louder than a hard-panned one.
+- The SoftClip limiter passes audio below 0.70 of its ceiling unchanged.
+- Right-clicking a Vector Editor mix point opens the parameter menu instead of dragging the point, and the wave sliders have the menu too.
+- The ANALOG unison menu has Lock, CC Assignment and Value items like the other controls.
+- Split Point shows and sets the stored MIDI key over 0..127, so factory splits read correctly and splits above middle C can be set. Host automation of Split Point maps to different keys than before.
+- LFO shape and arpeggiator value labels use the OS r1.2 LCD names.
+- Switch parameters such as Unison restore as fully on or off when a session loads.
+- Extended Settings no longer shows settings and tuning buttons that ProphetVS does not use.
+- Standalone crash recovery checks the settings file the app writes, and validator runs no longer overwrite the last-session file.
+- The Guide tab, the preset docs and the README match the plugin: cold-boot bank names, the Alan M files, and no dead build option.
+
 ## 2.0.3
 
 ### Added & Fixed
