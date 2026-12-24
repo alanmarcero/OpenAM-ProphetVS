@@ -304,7 +304,7 @@ inline const std::array<ParamSpec, kParamCount>& allParams() {
         { ParamId::MixRepeat, "mixRepeat", "Mix Env Repeat",  "REP",  0x003A, 0x3A, -1,   0,  7,   0, false, false, ControlKind::Menu, ParamFormat::EnvRepeat },
         // Keyboard & Double Mode ($C03B..$C03F)
         { ParamId::KbMode,       "kbMode",       "Keyboard Mode",  "MODE",  0x003B, 0x3B, -1, 0,   2,  0, false, false, ControlKind::Menu, ParamFormat::KbMode },
-        { ParamId::SplitPoint,   "splitPoint",   "Split Point",    "SPLIT", 0x003C, 0x3C, -1, 0,  60, 24, false, true,  ControlKind::Knob, ParamFormat::SplitNote },
+        { ParamId::SplitPoint,   "splitPoint",   "Split Point",    "SPLIT", 0x003C, 0x3C, -1, 0, 127, 60, false, true,  ControlKind::Knob, ParamFormat::SplitNote },
         { ParamId::LinkProgram,  "linkProgram",  "Link Program",   "LINK",  0x003D, 0x3D, -1, 0,  99,  0, false, false, ControlKind::Knob, ParamFormat::Unsigned },
         { ParamId::DoubleDetune, "doubleDetune", "Double Detune",  "DDET",  0x003E, 0x3E, -1, 0,  31,  0, false, false, ControlKind::Knob, ParamFormat::Unsigned },
         { ParamId::DoubleDelay,  "doubleDelay",  "Double Delay",   "DDLY",  0x003F, 0x3F, -1, 0, 127,  0, false, false, ControlKind::Knob, ParamFormat::Unsigned },
@@ -541,8 +541,7 @@ inline std::string formatValue(const ParamSpec& s, int rawVal) {
             return kKbModes[std::clamp(v, 0, 2)];
         case ParamFormat::SplitNote: {
             static constexpr const char* kNotes[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
-            const int midi = 36 + std::clamp(v, 0, 60);
-            return std::string(kNotes[midi % 12]) + std::to_string((midi / 12) - 1);
+            return std::string(kNotes[v % 12]) + std::to_string((v / 12) - 1);
         }
         case ParamFormat::ChorusMode:
             return kChorusModes[std::clamp(v, 0, 3)];
