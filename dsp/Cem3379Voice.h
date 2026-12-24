@@ -152,11 +152,12 @@ public:
 
         if (std::abs(panSmooth_ - cachedPan_) > 1e-6f) {
             cachedPan_ = panSmooth_;
-            // CEM3379 Voltage-Controlled Stereo Pan (equal-power law, 0=Left, 0.5=Center, 1=Right)
-            constexpr float kHalfPi = 1.57079632679f;
-            float theta = std::clamp(panSmooth_, 0.0f, 1.0f) * kHalfPi;
-            panL_ = std::cos(theta);
-            panR_ = std::sin(theta);
+            // CEM3379 datasheet p.5: complementary linear pan VCAs, each at half gain at center (0.5).
+            // The sqrt(2) make-up keeps the center gain at 0.707 per side.
+            constexpr float kMakeup = 1.41421356f;
+            const float p = std::clamp(panSmooth_, 0.0f, 1.0f);
+            panL_ = (1.0f - p) * kMakeup;
+            panR_ = p * kMakeup;
         }
         outL = vcaOut * panL_;
         outR = vcaOut * panR_;

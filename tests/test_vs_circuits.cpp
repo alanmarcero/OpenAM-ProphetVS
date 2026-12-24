@@ -133,6 +133,12 @@ int main() {
         CHECK(std::abs(ll) > 0.3f && std::abs(lr) < 0.01f, "Pan full Left");
         CHECK(std::abs(cl - cr) < 0.02f, "Pan Center balanced");
         CHECK(std::abs(rr) > 0.3f && std::abs(rl) < 0.01f, "Pan full Right");
+        float ql, qr;
+        for (int i = 0; i < 4000; ++i) v.process(0.5f, 65535, 0, 65535, 16384, ql, qr);
+        std::printf("CEM3379 Pan: quarter=(%.3f,%.3f) C/L=%.3f (L+R)/L at C=%.3f\n", ql, qr, cl / ll, (cl + cr) / ll);
+        CHECK(std::abs(cl / ll - 0.5f) < 0.005f && std::abs((cl + cr) / ll - 1.0f) < 0.005f && std::abs(ql / qr - 3.0f) < 0.02f,
+              "CEM3379 pan: complementary linear gains, half of maximum at center");
+        CHECK(std::abs(cl - 0.334f) < 0.003f, "CEM3379 pan: sqrt(2) make-up keeps the centered level");
 
         // Smooth CEM3379 VCA release tail on abrupt 65535 -> 0 DAC step (Amp R4 = 0)
         v.prepare(48000.0);
