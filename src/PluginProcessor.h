@@ -149,7 +149,8 @@ public:
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return true; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 4.0; }
+    // With Rate 4 or 4A at 99, the amp release falls 60 dB in 714.9 s. Double mode delays a layer by up to 0.5 s.
+    double getTailLengthSeconds() const override { return 716.0; }
 
     int getNumPrograms() override { return 100; }
     int getCurrentProgram() override;
