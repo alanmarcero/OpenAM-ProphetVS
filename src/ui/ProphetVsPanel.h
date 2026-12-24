@@ -95,6 +95,8 @@ public:
     juce::Point<float> toLogical(juce::Point<float> p) const noexcept;
     juce::Rectangle<int> logicalToScreenRect(juce::Rectangle<float> lr) const;
 
+    void openUnifiedParamMenu(const std::vector<juce::String>& paramIds,
+                              juce::Rectangle<float> anchorLogical);
     void openParamContextMenuForTesting(const juce::String& paramId, juce::Rectangle<float> anchorLogical);
     int openMenuCountForTesting() const noexcept { return openMenuCount_; }
     int paintCountForTesting() const noexcept { return paintCount_; }
@@ -167,8 +169,6 @@ private:
     void stepEditorParamByWheel(pvsparams::ParamId id, float deltaY, bool fine);
     void applyContinuousHostParam(const juce::String& apvtsId, float rawVal,
                                   const std::function<void(float)>& applyFn);
-    void openUnifiedParamMenu(const std::vector<juce::String>& paramIds,
-                              juce::Rectangle<float> anchorLogical);
     void openBankMenu();
     void openSaveSysexMenu();
     void openCartridgeMenu();

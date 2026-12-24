@@ -6,8 +6,8 @@
 // Prophet VS-styled 5-stage Vector Mix Envelope & 4-Oscillator I-625 Wavetable Editor overlay.
 class OpenAmProphetVsEditor::VectorWaveEditorOverlay final : public juce::Component, private juce::Timer {
 public:
-    VectorWaveEditorOverlay(OpenAmProphetVsProcessor& proc, std::function<void()> onClose)
-        : proc_(proc), onClose_(std::move(onClose)) {
+    VectorWaveEditorOverlay(OpenAmProphetVsProcessor& proc, pvsui::ProphetVsPanel& panel, std::function<void()> onClose)
+        : proc_(proc), panel_(panel), onClose_(std::move(onClose)) {
         closeBtn_.setTitle("Close Vector Editor");
         closeBtn_.setColour(juce::TextButton::buttonColourId, pvsui::col::kSeqBlueDark);
         closeBtn_.setColour(juce::TextButton::textColourOffId, pvsui::col::kInkBright);
@@ -49,6 +49,12 @@ public:
                 if (discrete) proc_.uiBeginParamGesture(pid);
                 proc_.uiSetOscWave(o, static_cast<int>(waveSliders_[static_cast<size_t>(o)].getValue()));
                 if (discrete) proc_.uiEndParamGesture(pid);
+            };
+            sl.onMenu = [this, o]() {
+                const auto area = waveSliders_[static_cast<size_t>(o)].getBounds().toFloat();
+                panel_.openUnifiedParamMenu({ pvsparams::spec(static_cast<pvsparams::ParamId>(o)).apvtsId },
+                                            { panel_.toLogical(panel_.getLocalPoint(this, area.getTopLeft())),
+                                              panel_.toLogical(panel_.getLocalPoint(this, area.getBottomRight())) });
             };
             addAndMakeVisible(sl);
         }
@@ -197,6 +203,15 @@ public:
         if (dragPoint_ >= 0) {
             const auto xId = static_cast<pvsparams::ParamId>(static_cast<int>(pvsparams::ParamId::MixX0) + dragPoint_);
             const auto yId = static_cast<pvsparams::ParamId>(static_cast<int>(pvsparams::ParamId::MixY0) + dragPoint_);
+            if (e.mods.isPopupMenu() || e.mods.isAltDown()) {
+                const auto area = juce::Rectangle<float>(15.0f, 15.0f).withCentre(
+                    pointToScreen(snap_.mixEnvX[static_cast<size_t>(dragPoint_)], snap_.mixEnvY[static_cast<size_t>(dragPoint_)]));
+                panel_.openUnifiedParamMenu({ pvsparams::spec(xId).apvtsId, pvsparams::spec(yId).apvtsId },
+                                            { panel_.toLogical(panel_.getLocalPoint(this, area.getTopLeft())),
+                                              panel_.toLogical(panel_.getLocalPoint(this, area.getBottomRight())) });
+                dragPoint_ = -1;
+                return;
+            }
             proc_.uiBeginParamGesture(pvsparams::spec(xId).apvtsId);
             proc_.uiBeginParamGesture(pvsparams::spec(yId).apvtsId);
             diamondGesturePoint_ = dragPoint_;
@@ -255,11 +270,28 @@ private:
         repaint();
     }
 
+    // Right-click or Alt-click opens the parameter menu and leaves the value unchanged.
+    struct MenuSlider final : juce::Slider {
+        std::function<void()> onMenu;
+        void mouseDown(const juce::MouseEvent& e) override {
+            if (e.mods.isPopupMenu() || e.mods.isAltDown()) {
+                onMenu();
+                return;
+            }
+            juce::Slider::mouseDown(e);
+        }
+        void mouseDrag(const juce::MouseEvent& e) override {
+            if (!e.mods.isPopupMenu() && !e.mods.isAltDown())
+                juce::Slider::mouseDrag(e);
+        }
+    };
+
     OpenAmProphetVsProcessor& proc_;
+    pvsui::ProphetVsPanel& panel_;
     std::function<void()> onClose_;
     OpenAmProphetVsProcessor::UiSnapshot snap_;
     juce::TextButton closeBtn_{ "Close" };
-    std::array<juce::Slider, 4> waveSliders_;
+    std::array<MenuSlider, 4> waveSliders_;
     std::array<juce::Rectangle<float>, 4> waveRects_{};
     juce::Rectangle<float> diamondArea_;
     int dragPoint_ = -1;
@@ -483,7 +515,7 @@ void OpenAmProphetVsEditor::toggleVectorEditorOverlay() {
     if (patchBrowser_ != nullptr) patchBrowser_->setVisible(false);
     if (settingsDialog_ != nullptr) settingsDialog_->setVisible(false);
     if (vectorEditor_ == nullptr) {
-        vectorEditor_ = std::make_unique<VectorWaveEditorOverlay>(proc_, [this]() { resized(); });
+        vectorEditor_ = std::make_unique<VectorWaveEditorOverlay>(proc_, panel_, [this]() { resized(); });
         vectorEditor_->setScrollWheelEnabled(proc_.getExtendedSettings().scrollWheelEnabled);
         addChildComponent(*vectorEditor_);
     }
