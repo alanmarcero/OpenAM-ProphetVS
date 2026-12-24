@@ -2019,6 +2019,10 @@ void OpenAmProphetVsProcessor::setStateInformation(const void* data, int sizeInB
         } else {
             suite::resetMissingUnisonParams(apvts_, nullptr);
         }
+        // replaceState skips a bool whose snapped value matches, so a raw value such as 0.6 stays.
+        for (auto* param : getParameters())
+            if (auto* boolParam = dynamic_cast<juce::AudioParameterBool*>(param))
+                param->setValue(boolParam->get() ? 1.0f : 0.0f);
 
         joyX_ = static_cast<float>(root.getProperty("joyX", 0.0));
         joyY_ = static_cast<float>(root.getProperty("joyY", 0.0));
