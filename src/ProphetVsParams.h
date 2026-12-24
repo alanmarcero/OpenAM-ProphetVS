@@ -511,6 +511,13 @@ inline void writeParamToWorkRam(const ParamSpec& s, uint8_t* workRam116, int raw
     workRam116[s.workRamOffset] = static_cast<uint8_t>(static_cast<int8_t>(c));
 }
 
+// A Single-mode Link Program NRPN restarts OS r1.2.
+inline bool shouldSendNrpn(const ParamSpec& s, const uint8_t* workRam116) noexcept {
+    if (s.stockNrpnNoOp)
+        return false;
+    return s.id != ParamId::LinkProgram || readParamFromWorkRam(spec(ParamId::KbMode), workRam116) != 0;
+}
+
 inline std::string formatValue(const ParamSpec& s, int rawVal) {
     const int v = clampParam(s, rawVal);
     switch (s.fmt) {
