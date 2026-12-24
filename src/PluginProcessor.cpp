@@ -1261,6 +1261,9 @@ void OpenAmProphetVsProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     const auto t0 = std::chrono::steady_clock::now();
     const int numSamples = buffer.getNumSamples();
     if (buffer.getNumChannels() < 2 || numSamples <= 0) {
+        // A VST3 host can send MIDI in a zero-sample call. Keep it for the next block.
+        for (const auto metadata : midiMessages)
+            lockMissedMidi_.addEvent(metadata.data, metadata.numBytes, 0);
         buffer.clear();
         return;
     }

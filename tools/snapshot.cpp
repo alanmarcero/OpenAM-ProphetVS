@@ -757,6 +757,15 @@ bool runStuckNoteChecks() {
         proc.processBlock(block, midi);
         midi.clear();
         midi.addEvent(off(60), 0);
+        juce::AudioBuffer<float> emptyBlock(2, 0);
+        proc.processBlock(emptyBlock, midi);
+        if (stuckAfterRelease("note-off in a zero-sample block")) return false;
+
+        midi.clear();
+        midi.addEvent(on(60), 0);
+        proc.processBlock(block, midi);
+        midi.clear();
+        midi.addEvent(off(60), 0);
         std::atomic<int> stage{ 0 };
         std::thread holder([&] {
             const auto busy = proc.lockHardwareForTesting();
