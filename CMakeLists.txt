@@ -79,7 +79,6 @@ if(PVS_BUILD_TESTS)
 endif()
 
 option(PVS_BUILD_PLUGIN "Build JUCE 8 VST3 / AU / LV2 / CLAP / Standalone plugin" ON)
-option(PVS_TRADEMARK_FREE "Swap Prophet VS front-panel wordmark to OpenAM-ProphetVS" OFF)
 
 if(PVS_BUILD_PLUGIN)
     set(PVS_JUCE_DIR "" CACHE PATH "Path to local JUCE 8 checkout (empty: fetch from GitHub)")
@@ -177,8 +176,7 @@ if(PVS_BUILD_PLUGIN)
         JUCE_USE_CURL=0
         JUCE_VST3_CAN_REPLACE_VST2=0
         JUCE_DISPLAY_SPLASH_SCREEN=0
-        JUCE_REPORT_APP_USAGE=0
-        PVS_TRADEMARK_FREE=$<BOOL:${PVS_TRADEMARK_FREE}>)
+        JUCE_REPORT_APP_USAGE=0)
     target_link_libraries(OpenAMProphetVS
         PRIVATE
             pvs_core
@@ -211,8 +209,7 @@ if(PVS_BUILD_PLUGIN)
             JUCE_REPORT_APP_USAGE=0
             JUCE_STANDALONE_APPLICATION=1
             JucePlugin_Build_Standalone=0
-            JUCE_MODAL_LOOPS_PERMITTED=1
-            PVS_TRADEMARK_FREE=$<BOOL:${PVS_TRADEMARK_FREE}>)
+            JUCE_MODAL_LOOPS_PERMITTED=1)
         target_link_libraries(OpenAmPvsShot PRIVATE
             pvs_core
             PvsFontData

@@ -73,7 +73,7 @@ Full SHA-256 checksums, upstream URLs, and SysEx wire specifications are documen
 
 ## Building from source
 
-Requires CMake 3.22+ and a C11/C++17 compiler. Formats default to VST3, CLAP, and Standalone, plus AU on macOS (Universal `arm64;x86_64`) and LV2 on Linux (override via `-DPVS_FORMATS=...`). JUCE 8.0.9 is fetched from GitHub unless `-DPVS_JUCE_DIR=/path/to/JUCE` is set. Pass `-DPVS_TRADEMARK_FREE=ON` to swap the front-panel wordmark to `OpenAM-ProphetVS`.
+Requires CMake 3.22+ and a C11/C++17 compiler. Formats default to VST3, CLAP, and Standalone, plus AU on macOS (Universal `arm64;x86_64`) and LV2 on Linux (override via `-DPVS_FORMATS=...`). JUCE 8.0.9 is fetched from GitHub unless `-DPVS_JUCE_DIR=/path/to/JUCE` is set.
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release
