@@ -665,9 +665,24 @@ void OpenAmProphetVsEditor::openExtendedSettingsOverlay() {
                     }
                 });
         };
+        suite::ExtendedSettingsCapabilities caps;
+        caps.showQuality = false;
+        caps.showSafetyBuffer = false;
+        caps.showMulticore = false;
+        caps.showOpenGl = false;
+        caps.showPitchBendOverride = false;
+        caps.showMpe = false;
+        caps.showMacros = false;
+        caps.showTuningControls = false;
+        caps.showVoiceControls = false;
+        caps.showVintageDrift = false;
+        caps.showVoiceSpread = false;
+        caps.showHoverBar = false;
+        caps.showKeyboardToggle = false;
+        caps.showPostFxTab = false;
         settingsDialog_ = std::make_unique<suite::ExtendedSettingsDialog>(
             proc_.getExtendedSettings(), &proc_.midiCc(), &proc_.mtsClient(),
-            hwInfo, std::move(cb), "OpenAM-ProphetVS");
+            hwInfo, std::move(cb), "OpenAM-ProphetVS", std::move(caps));
         settingsDialog_->setTheme(buildProphetOverlayTheme());
         addChildComponent(*settingsDialog_);
     }
