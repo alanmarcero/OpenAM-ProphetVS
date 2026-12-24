@@ -6,6 +6,21 @@
 - Added Analog Unison ensemble strip with front-panel controls and removed manufacturer brand names across UI and docs.
 - Smoothed `CEM3379` VCA release RC and master noise-gate turn-off fade for clean fade-out to silence.
 
+## 2.0.2
+
+### Added
+- Added Alan M Bank A (100 programs and 32 user waves) as the cold-boot Internal bank; the factory banks stay selectable.
+- Added external bank sources, zip scanning, sorting, an init filter and MIDI bank select to the patch bank manager.
+- Added app icons for the Windows and macOS builds.
+
+### Fixed
+- Fixed the `CEM3379` ZDF `(1-G)` scaling, clamped the Pade tanh, switched the I-625 resampler to boxcar/cubic, and moved the chorus filters to 2-pole Butterworth at 9.5 kHz.
+- Fixed the master gain clamp, a program-change restore race, the noise LFSR and the reconstruction low-pass filter.
+- Held notes now release on CC 120/123, Panic, reset, bypass, scale-lock and channel-filter changes; CC 64 values 0..63 read as pedal up; MIDI from blocks that miss the hardware lock is kept; MIDI In bytes wait while the firmware receive ring is half full.
+- Fixed the SafetyLimiter lookahead off-by-one, the PostFxRack sample-rate and allpass bugs, and the reported limiter latency (`zeroLatencyMode` is honored).
+- Moved MIDI program-change sync off the audio thread and fixed undo serialization.
+- Fixed the Windows, Linux and GCC builds, and CTest detects split v1.2 ROMs.
+
 ## 2.0.1
 
 ### Fixed
