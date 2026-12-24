@@ -123,12 +123,28 @@ void testWorkRamAndCuratedModMatrix() {
     CHECK(board.lcdBacklightOn(), "EL LCD backlight defaults ON ($E400 bit 11 == 1)");
 }
 
+void testOsLcdLabels() {
+    const auto labels = [](ParamId id) {
+        std::string out;
+        for (int v = spec(id).minVal; v <= spec(id).maxVal; ++v)
+            out += formatValue(spec(id), v) + " ";
+        return out;
+    };
+    CHECK(labels(ParamId::Lfo1Shape) == "TRI SQR SAW RAMP RND ", "LFO shapes follow ROM $1A6A");
+    CHECK(labels(ParamId::ArpMode) == "NORM LATCH EXTND 3 ", "Arp modes follow ROM $1DE9");
+    CHECK(labels(ParamId::ArpScan) == "UP DOWN UP/DN ASGN REV RND ", "Arp scans follow ROM $1E08");
+    CHECK(labels(ParamId::ArpSplit) == "OFF RGHT LEFT DUAL ", "Arp splits follow ROM $1E3C");
+    CHECK(labels(ParamId::ArpVoicing) == "MONO POLY ", "Arp voicing follows ROM $1E33");
+    CHECK(formatValue(spec(ParamId::ArpRate), 0) == "EXT", "Arp rate 0 is the external clock");
+}
+
 } // namespace
 
 int main() {
     testCatalogUniquenessAndOffsets();
     testScaledNrpnExactRoundTrip();
     testWorkRamAndCuratedModMatrix();
+    testOsLcdLabels();
     std::printf("test_vs_params: %s (%d failures)\n", gFails == 0 ? "PASS" : "FAIL", gFails);
     return gFails == 0 ? 0 : 1;
 }
