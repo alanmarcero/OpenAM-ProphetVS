@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.5
+
+- In ROM mode, fast host automation or mapped MIDI CC changes do not delay notes and note-offs. OS r1.2 receives the newest value once it has read the previous one. Before, 200 Osc A Wave changes in 2 s delayed the next note-off by about 4 s.
+- In ROM mode, a fast editor knob drag does not delay notes and note-offs. Before, a 2 s drag of the Osc A Wave knob delayed the next note-off by 3.3 s.
+
 ## 2.0.4
 
 ### Fixed
