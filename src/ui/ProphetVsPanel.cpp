@@ -177,6 +177,9 @@ ProphetVsPanel::ProphetVsPanel(OpenAmProphetVsProcessor& proc)
     unisonStrip_.onParamContextMenu = [this](const juce::String& pid, juce::Component&, const juce::MouseEvent&) {
         openUnifiedParamMenu({ pid }, unisonRect_);
     };
+    unisonStrip_.onParamGroupMenu = [this](const std::vector<juce::String>& ids) {
+        openUnifiedParamMenu(ids, unisonRect_);
+    };
     addAndMakeVisible(unisonStrip_);
     unisonStrip_.syncFromProcessor();
     layoutUnisonStrip();

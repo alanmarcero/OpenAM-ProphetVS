@@ -677,6 +677,26 @@ bool runUiVerificationSuite() {
         std::cout << "  [PASS] Vector Editor menus open on right-click and Alt-click without edits.\n";
     }
 
+    // The ANALOG menu reaches Lock Param, CC Assignment and Value for the unison parameters.
+    {
+        suite::AnalogUnisonStrip* strip = nullptr;
+        for (auto* child : panel.getChildren())
+            if (auto* s = dynamic_cast<suite::AnalogUnisonStrip*>(child))
+                strip = s;
+        if (strip == nullptr)
+            return fail("unison strip not found");
+        juce::PopupMenu menu;
+        strip->buildAnalogModeMenu(menu);
+        bool hasItem = false;
+        for (juce::PopupMenu::MenuItemIterator it(menu); it.next();)
+            hasItem = hasItem || it.getItem().itemID == 400;
+        const int menusBefore = panel.openMenuCountForTesting();
+        strip->applyAnalogModeMenuResult(400);
+        if (!hasItem || panel.openMenuCountForTesting() != menusBefore + 1)
+            return fail("ANALOG menu does not open Lock Param, CC Assignment and Value");
+        std::cout << "  [PASS] ANALOG menu opens Lock Param, CC Assignment and Value.\n";
+    }
+
     // -------------------------------------------------------------------------
     // 9. PopupMenu Live Open + Editor Teardown Safety + State Round-Trip
     // -------------------------------------------------------------------------
