@@ -907,6 +907,56 @@ bool runStuckNoteChecks() {
         if (stuckAfterRelease("releaseResources and prepareToPlay while a key is held")) return false;
     }
 
+    // PVS-008: Amp Rate 4 edits change the release without a program reload.
+    if (rom) {
+        juce::AudioBuffer<float> block(audio.getArrayOfWritePointers(), 2, 512);
+        juce::MidiBuffer midi;
+        const auto none = [](int) {};
+        // Seconds until the output stays below -60 dBFS.
+        const auto render = [&](int blocks, auto&& beforeBlock) {
+            int lastLoud = 0;
+            for (int b = 0; b < blocks; ++b) {
+                beforeBlock(b);
+                proc.processBlock(block, midi);
+                midi.clear();
+                if (block.getMagnitude(0, 512) >= 0.001f) lastLoud = b + 1;
+            }
+            return lastLoud * 512 / 48000.0;
+        };
+        const auto releaseSeconds = [&](auto&& whileHeld) {
+            midi.addEvent(on(48), 0);
+            render(40, whileHeld);
+            midi.addEvent(off(48), 0);
+            return render(400, none);
+        };
+        const auto setRaw = [&](const char* id, float value) {
+            auto* p = proc.apvts().getParameter(id);
+            p->setValueNotifyingHost(p->convertTo0to1(value));
+        };
+        proc.uiSelectProgram(0);
+        render(40, none);
+        for (const char* id : { "ampLevel0", "ampLevel1", "ampLevel2", "ampLevel3" })
+            setRaw(id, 99.0f);
+        const char* paths[] = { "host edit", "editor edit", "automation lane" };
+        bool changed = true;
+        for (int path = 0; path < 3; ++path) {
+            double seconds[2] = {};
+            for (int r = 0; r < 2; ++r) {
+                const float rate = r == 0 ? 0.0f : 50.0f;
+                if (path == 0) setRaw("ampRate4", rate);
+                if (path == 1) proc.uiSetSynthParam(pvsparams::ParamId::AmpRate4, static_cast<int>(rate), true);
+                seconds[r] = releaseSeconds([&](int b) {
+                    if (path == 2) setRaw("ampRate4", std::round(rate * static_cast<float>(b + 1) / 40.0f));
+                });
+            }
+            std::cout << "  Amp Rate 4 by " << paths[path] << ": 0 -> " << seconds[0] << " s, 50 -> " << seconds[1]
+                      << " s above -60 dBFS.\n";
+            changed = changed && seconds[0] < 0.1 && seconds[1] > 0.6;
+        }
+        if (!changed)
+            return fail("Amp Rate 4 edits did not change the release");
+    }
+
     std::cout << "  [PASS] Stuck-note checks (" << (rom ? "ROM" : "no ROM") << ").\n";
     return true;
 }
