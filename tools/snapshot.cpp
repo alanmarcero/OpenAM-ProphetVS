@@ -698,6 +698,15 @@ bool runUiVerificationSuite() {
             || restored.midiCc().assignment("filterCutoff") != 74)
             return fail("State round-trip lost editorExpanded / LockedParams / MidiCcMappings");
 
+        auto* unisonOn = restored.apvts().getParameter(suite::kParamUnisonOn);
+        unisonOn->setValue(1.0f);
+        juce::MemoryBlock unisonState;
+        restored.getStateInformation(unisonState);
+        unisonOn->setValue(0.6f);
+        restored.setStateInformation(unisonState.getData(), static_cast<int>(unisonState.getSize()));
+        if (unisonOn->getValue() != 1.0f)
+            return fail("setStateInformation left Unison at the raw value " + std::to_string(unisonOn->getValue()));
+
         // Regression: lockMasterSection preserves master volume & limiter across setStateInformation()
         auto lockExt = restored.getExtendedSettings();
         lockExt.rt.lockMasterSection = true;
