@@ -326,7 +326,7 @@ inline const std::array<ParamSpec, kParamCount>& allParams() {
         { ParamId::VoicePan8, "voicePan8", "Voice 8 Pan", "PAN 8", 0x004D, 0x4D, -1, -63, 63,  14, true, false, ControlKind::Knob, ParamFormat::PanSigned },
         // Arpeggiator ($C056..$C05F; $C04E..$C055 = 8-char Program Name)
         { ParamId::ArpRate,     "arpRate",     "Arpeggiator Rate",     "RATE", 0x0056, 0x56, -1, 0, 99, 70, false, true,  ControlKind::Knob,   ParamFormat::ArpRate },
-        { ParamId::ArpMode,     "arpMode",     "Arpeggiator Mode",     "MODE", 0x0057, 0x57, -1, 0,  3,  0, false, false, ControlKind::Menu,   ParamFormat::ArpMode },
+        { ParamId::ArpMode,     "arpMode",     "Arpeggiator Mode",     "MODE", 0x0057, 0x57, -1, 0,  2,  0, false, false, ControlKind::Menu,   ParamFormat::ArpMode },
         { ParamId::ArpScan,     "arpScan",     "Arpeggiator Scan",     "SCAN", 0x0058, 0x58, -1, 0,  5,  0, false, false, ControlKind::Menu,   ParamFormat::ArpScan },
         { ParamId::ArpOctaves,  "arpOctaves",  "Arpeggiator Octaves",  "OCT",  0x0059, 0x59, -1, 0,  3,  0, false, false, ControlKind::Knob,   ParamFormat::ArpOneBased },
         { ParamId::ArpRepeats,  "arpRepeats",  "Arpeggiator Repeats",  "REP",  0x005A, 0x5A, -1, 0,  3,  0, false, false, ControlKind::Knob,   ParamFormat::ArpOneBased },
