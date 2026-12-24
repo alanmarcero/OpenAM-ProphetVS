@@ -655,6 +655,11 @@ bool runUiVerificationSuite() {
         editor.reset();
     }
 
+    // Validators must not write the last-session file.
+    for (const char* exe : { "auval", "auvaltool", "pluginval", "vst3plugintesthost" })
+        if (!suite::LastSessionState::isPluginHelperProcessName(exe))
+            return fail(std::string("LastSessionState runs inside ") + exe);
+
     std::cout << "ALL HEADLESS UI & HOST INVARIANT TESTS PASSED.\n";
     return true;
 }
