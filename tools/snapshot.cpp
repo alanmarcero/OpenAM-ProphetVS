@@ -634,6 +634,49 @@ bool runUiVerificationSuite() {
         std::cout << "  [PASS] Extended Settings shows only settings the plugin reads.\n";
     }
 
+    // Right-click and Alt-click in the Vector Editor open the parameter menu and change no value.
+    {
+        editor->toggleVectorEditorOverlay();
+        juce::Component* overlay = nullptr;
+        juce::Slider* waveA = nullptr;
+        for (auto* child : editor->getChildren())
+            for (auto* grandChild : child->getChildren())
+                if (auto* slider = dynamic_cast<juce::Slider*>(grandChild); slider != nullptr && slider->getTitle() == "OSC A Wave") {
+                    overlay = child;
+                    waveA = slider;
+                }
+        if (overlay == nullptr)
+            return fail("Vector Editor overlay not found");
+        const auto before = proc.getUiSnapshot();
+        auto body = overlay->getLocalBounds().withTrimmedTop(44).reduced(16, 12);
+        const auto diamond = body.removeFromLeft(std::min(440, body.getWidth() / 2)).toFloat();
+        const float radius = std::min(diamond.getWidth(), diamond.getHeight()) * 0.40f;
+        const juce::Point<float> point0(diamond.getCentreX() + before.mixEnvX[0] * radius,
+                                        diamond.getCentreY() - before.mixEnvY[0] * radius);
+        const auto event = [](juce::Component& c, juce::Point<float> pos, juce::ModifierKeys mods) {
+            return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), pos, mods, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                    &c, &c, juce::Time::getCurrentTime(), pos, juce::Time::getCurrentTime(), 1, false);
+        };
+        const int menusBefore = panel.openMenuCountForTesting();
+        for (const auto mods : { juce::ModifierKeys(juce::ModifierKeys::rightButtonModifier),
+                                 juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier) }) {
+            overlay->mouseDown(event(*overlay, point0, mods));
+            overlay->mouseDrag(event(*overlay, point0 + juce::Point<float>(30.0f, 30.0f), mods));
+            overlay->mouseUp(event(*overlay, point0 + juce::Point<float>(30.0f, 30.0f), mods));
+            const juce::Point<float> waveLeft(2.0f, static_cast<float>(waveA->getHeight()) * 0.5f);
+            waveA->mouseDown(event(*waveA, waveLeft, mods));
+            waveA->mouseDrag(event(*waveA, waveLeft + juce::Point<float>(1.0f, 0.0f), mods));
+            waveA->mouseUp(event(*waveA, waveLeft, mods));
+        }
+        const auto after = proc.getUiSnapshot();
+        if (panel.openMenuCountForTesting() != menusBefore + 4)
+            return fail("Vector Editor right-click or Alt-click did not open the parameter menu");
+        if (after.paramValues != before.paramValues)
+            return fail("Vector Editor right-click or Alt-click changed a value");
+        editor->toggleVectorEditorOverlay();
+        std::cout << "  [PASS] Vector Editor menus open on right-click and Alt-click without edits.\n";
+    }
+
     // -------------------------------------------------------------------------
     // 9. PopupMenu Live Open + Editor Teardown Safety + State Round-Trip
     // -------------------------------------------------------------------------
