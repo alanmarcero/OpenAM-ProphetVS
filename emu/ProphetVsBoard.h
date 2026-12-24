@@ -164,6 +164,7 @@ public:
     // MIDI In / Out via MC6850 ACIA ($E001/$E003 / IRQ3)
     void sendMidiIn(const uint8_t* bytes, size_t len);
     size_t pendingMidiRxCount() const noexcept { return acia_.pendingRxCount(); }
+    bool midiInIdle() const noexcept { return acia_.pendingRxCount() == 0 && midiInRingFill() == 0; }
     bool isButtonHeld(ButtonId btn) const noexcept {
         const int idx = static_cast<int>(btn);
         if (idx < 0 || idx >= 56)
