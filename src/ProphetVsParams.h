@@ -203,7 +203,9 @@ enum class ParamFormat : uint8_t {
     ArpScan,
     ArpSplit,
     ArpOneBased,
-    OnOff
+    OnOff,
+    ArpRate,
+    ArpVoicing
 };
 
 struct ParamSpec {
@@ -223,14 +225,15 @@ struct ParamSpec {
     ParamFormat fmt;
 };
 
-inline constexpr const char* kLfoShapes[5] = { "TRI", "SAW", "RSAW", "SQR", "RND" };
+// LFO shape and arp mode, scan and split names match the OS r1.2 LCD tables at ROM $1A6A, $1DE9, $1E08 and $1E3C.
+inline constexpr const char* kLfoShapes[5] = { "TRI", "SQR", "SAW", "RAMP", "RND" };
 inline constexpr const char* kEnvLoops[7] = { "OFF", "0-3>", "1-3>", "2-3>", "0-3<>", "1-3<>", "2-3<>" };
 inline constexpr const char* kEnvRepeats[8] = { "INF", "1", "2", "3", "4", "5", "6", "7" };
 inline constexpr const char* kKbModes[3] = { "SNGL", "SPLT", "DBL" };
 inline constexpr const char* kChorusModes[4] = { "OFF", "LEFT", "RGHT", "L+R" };
-inline constexpr const char* kArpModes[4] = { "UP/DN", "UP", "DOWN", "ASGN" };
-inline constexpr const char* kArpScans[6] = { "NORM", "RND", "ORD", "REV", "PEND", "CHRD" };
-inline constexpr const char* kArpSplits[4] = { "BOTH", "LEFT", "RGHT", "ALT" };
+inline constexpr const char* kArpModes[3] = { "NORM", "LATCH", "EXTND" };
+inline constexpr const char* kArpScans[6] = { "UP", "DOWN", "UP/DN", "ASGN", "REV", "RND" };
+inline constexpr const char* kArpSplits[4] = { "OFF", "RGHT", "LEFT", "DUAL" };
 
 inline const std::array<ParamSpec, kParamCount>& allParams() {
     static constexpr std::array<ParamSpec, kParamCount> kSpecs = {{
@@ -322,13 +325,13 @@ inline const std::array<ParamSpec, kParamCount>& allParams() {
         { ParamId::VoicePan7, "voicePan7", "Voice 7 Pan", "PAN 7", 0x004C, 0x4C, -1, -63, 63, -14, true, false, ControlKind::Knob, ParamFormat::PanSigned },
         { ParamId::VoicePan8, "voicePan8", "Voice 8 Pan", "PAN 8", 0x004D, 0x4D, -1, -63, 63,  14, true, false, ControlKind::Knob, ParamFormat::PanSigned },
         // Arpeggiator ($C056..$C05F; $C04E..$C055 = 8-char Program Name)
-        { ParamId::ArpRate,     "arpRate",     "Arpeggiator Rate",     "RATE", 0x0056, 0x56, -1, 0, 99, 70, false, true,  ControlKind::Knob,   ParamFormat::Unsigned },
+        { ParamId::ArpRate,     "arpRate",     "Arpeggiator Rate",     "RATE", 0x0056, 0x56, -1, 0, 99, 70, false, true,  ControlKind::Knob,   ParamFormat::ArpRate },
         { ParamId::ArpMode,     "arpMode",     "Arpeggiator Mode",     "MODE", 0x0057, 0x57, -1, 0,  3,  0, false, false, ControlKind::Menu,   ParamFormat::ArpMode },
         { ParamId::ArpScan,     "arpScan",     "Arpeggiator Scan",     "SCAN", 0x0058, 0x58, -1, 0,  5,  0, false, false, ControlKind::Menu,   ParamFormat::ArpScan },
         { ParamId::ArpOctaves,  "arpOctaves",  "Arpeggiator Octaves",  "OCT",  0x0059, 0x59, -1, 0,  3,  0, false, false, ControlKind::Knob,   ParamFormat::ArpOneBased },
         { ParamId::ArpRepeats,  "arpRepeats",  "Arpeggiator Repeats",  "REP",  0x005A, 0x5A, -1, 0,  3,  0, false, false, ControlKind::Knob,   ParamFormat::ArpOneBased },
         { ParamId::ArpSplit,    "arpSplit",    "Arpeggiator Split",    "SPLT", 0x005B, 0x5B, -1, 0,  3,  0, false, false, ControlKind::Menu,   ParamFormat::ArpSplit },
-        { ParamId::ArpVoicing,  "arpVoicing",  "Arpeggiator Voicing",  "VOIC", 0x005C, 0x5C, -1, 0,  1,  1, false, false, ControlKind::Toggle, ParamFormat::OnOff },
+        { ParamId::ArpVoicing,  "arpVoicing",  "Arpeggiator Voicing",  "VOIC", 0x005C, 0x5C, -1, 0,  1,  1, false, false, ControlKind::Toggle, ParamFormat::ArpVoicing },
         { ParamId::ArpVelocity, "arpVelocity", "Arpeggiator Velocity", "VEL",  0x005D, 0x5D, -1, 0,  1,  1, false, false, ControlKind::Toggle, ParamFormat::OnOff },
         { ParamId::ArpLayer,    "arpLayer",    "Arpeggiator Layer",    "LAYR", 0x005E, 0x5E, -1, 0,  1,  0, false, false, ControlKind::Toggle, ParamFormat::OnOff },
         { ParamId::ArpRest,     "arpRest",     "Arpeggiator Rest",     "REST", 0x005F, 0x5F, -1, 0,  1,  0, false, false, ControlKind::Toggle, ParamFormat::OnOff },
@@ -544,7 +547,7 @@ inline std::string formatValue(const ParamSpec& s, int rawVal) {
         case ParamFormat::ChorusMode:
             return kChorusModes[std::clamp(v, 0, 3)];
         case ParamFormat::ArpMode:
-            return kArpModes[std::clamp(v, 0, 3)];
+            return v < 3 ? kArpModes[v] : std::to_string(v);
         case ParamFormat::ArpScan:
             return kArpScans[std::clamp(v, 0, 5)];
         case ParamFormat::ArpSplit:
@@ -553,6 +556,10 @@ inline std::string formatValue(const ParamSpec& s, int rawVal) {
             return std::to_string(v + 1);
         case ParamFormat::OnOff:
             return (v != 0) ? "ON" : "OFF";
+        case ParamFormat::ArpRate:
+            return v == 0 ? "EXT" : std::to_string(v);
+        case ParamFormat::ArpVoicing:
+            return v != 0 ? "POLY" : "MONO";
         case ParamFormat::Unsigned:
         default:
             return std::to_string(v);
