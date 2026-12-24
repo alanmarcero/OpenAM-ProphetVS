@@ -131,7 +131,7 @@ void testOsLcdLabels() {
         return out;
     };
     CHECK(labels(ParamId::Lfo1Shape) == "TRI SQR SAW RAMP RND ", "LFO shapes follow ROM $1A6A");
-    CHECK(labels(ParamId::ArpMode) == "NORM LATCH EXTND 3 ", "Arp modes follow ROM $1DE9");
+    CHECK(labels(ParamId::ArpMode) == "NORM LATCH EXTND ", "Arp modes follow ROM $1DE9");
     CHECK(labels(ParamId::ArpScan) == "UP DOWN UP/DN ASGN REV RND ", "Arp scans follow ROM $1E08");
     CHECK(labels(ParamId::ArpSplit) == "OFF RGHT LEFT DUAL ", "Arp splits follow ROM $1E3C");
     CHECK(labels(ParamId::ArpVoicing) == "MONO POLY ", "Arp voicing follows ROM $1E33");

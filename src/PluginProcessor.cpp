@@ -75,6 +75,9 @@ void selectProgramAndRestoreEditBuffer(pvs::ProphetVsBoard& board, int prog, con
         return;
     std::array<uint8_t, 116> buf{};
     std::memcpy(buf.data(), eb->getData(), 116);
+    // Older states can hold Arp Mode 3, which OS r1.2 does not have.
+    const auto& arpMode = pvsparams::spec(pvsparams::ParamId::ArpMode);
+    pvsparams::writeParamToWorkRam(arpMode, buf.data(), pvsparams::readParamFromWorkRam(arpMode, buf.data()));
     if (board.romLoaded()) {
         // Re-send NRPNs for fields differing from stored NVRAM so I-625 waves, relays,
         // and voice DACs match the restored edit buffer immediately.
