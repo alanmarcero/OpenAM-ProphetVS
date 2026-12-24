@@ -742,7 +742,7 @@ void ProphetVsEditorDeck::drawToggleSlot(juce::Graphics& g, const ControlSlot& s
 
     g.setColour(col::kInkBright);
     g.setFont(FontStore::get(FontRole::Mono, 8.5f));
-    g.drawText(on ? "ON" : "OFF", cap.withTrimmedLeft(16.0f).withTrimmedRight(3.0f),
+    g.drawText(juce::String(pvsparams::formatValue(s, rawVal)), cap.withTrimmedLeft(16.0f).withTrimmedRight(3.0f),
                juce::Justification::centred, false);
 }
 
