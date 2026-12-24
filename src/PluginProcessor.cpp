@@ -82,7 +82,7 @@ void selectProgramAndRestoreEditBuffer(pvs::ProphetVsBoard& board, int prog, con
         const uint8_t ch = board.nvram()[0x3813] & 0x0Fu;
         bool sentAny = false;
         for (const auto& s : pvsparams::allParams()) {
-            if (s.stockNrpnNoOp)
+            if (!pvsparams::shouldSendNrpn(s, buf.data()))
                 continue;
             const int want = pvsparams::readParamFromWorkRam(s, buf.data());
             const int have = pvsparams::readParamFromWorkRam(s, loadedBuf.data());
@@ -891,7 +891,8 @@ void OpenAmProphetVsProcessor::applySynthParamLocked(pvsparams::ParamId id, int 
     // Mirror straight into edit buffer so UI/snapshot stays instant even before 68000 ACIA drains.
     auto buf = board_.captureEditBuffer();
     pvsparams::writeParamToWorkRam(s, buf.data(), clamped);
-    if (board_.romLoaded() && !s.stockNrpnNoOp)
+    const bool sendNrpn = pvsparams::shouldSendNrpn(s, buf.data());
+    if (board_.romLoaded() && sendNrpn)
         board_.deferEditBuffer(buf);
     else
         board_.restoreEditBuffer(buf);
@@ -899,7 +900,7 @@ void OpenAmProphetVsProcessor::applySynthParamLocked(pvsparams::ParamId id, int 
     if (!board_.romLoaded()) {
         if (id == pvsparams::ParamId::ChorusMode || id == pvsparams::ParamId::KbMode)
             board_.syncNoRomLeds();
-    } else if (!s.stockNrpnNoOp) {
+    } else if (sendNrpn) {
         const uint8_t ch = board_.nvram()[0x3813] & 0x0Fu;
         const auto nrpn = pvsparams::encodeNrpnMessage(s, clamped, ch);
         board_.sendMidiIn(nrpn.data(), nrpn.size());

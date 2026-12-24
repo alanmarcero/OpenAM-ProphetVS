@@ -146,6 +146,18 @@ void testSplitPointKey() {
           "Split Point reads and names the MIDI key stored at $C03C");
 }
 
+void testLinkProgramNrpnNeedsSplitOrDouble() {
+    const auto& link = spec(ParamId::LinkProgram);
+    const auto ramInMode = [](int kbMode) {
+        std::array<uint8_t, kEditBufferBytes> ram{};
+        writeParamToWorkRam(spec(ParamId::KbMode), ram.data(), kbMode);
+        return ram;
+    };
+    CHECK(!shouldSendNrpn(link, ramInMode(0).data()), "Single mode writes Link Program to RAM, not as an NRPN");
+    CHECK(shouldSendNrpn(link, ramInMode(1).data()), "Split mode sends Link Program as an NRPN");
+    CHECK(shouldSendNrpn(link, ramInMode(2).data()), "Double mode sends Link Program as an NRPN");
+}
+
 } // namespace
 
 int main() {
@@ -154,6 +166,7 @@ int main() {
     testWorkRamAndCuratedModMatrix();
     testOsLcdLabels();
     testSplitPointKey();
+    testLinkProgramNrpnNeedsSplitOrDouble();
     std::printf("test_vs_params: %s (%d failures)\n", gFails == 0 ? "PASS" : "FAIL", gFails);
     return gFails == 0 ? 0 : 1;
 }
