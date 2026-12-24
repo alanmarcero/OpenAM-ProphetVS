@@ -603,6 +603,37 @@ bool runUiVerificationSuite() {
     }
     std::cout << "  [PASS] 61-key Y-axis velocity, off-keybed glissando & QWERTY invariants verified.\n";
 
+    // Extended Settings shows no control for a setting that the plugin never reads.
+    {
+        editor->setSettingsOverlayVisible(true);
+        juce::StringArray texts;
+        std::function<void(juce::Component&)> collect = [&](juce::Component& c) {
+            if (auto* label = dynamic_cast<juce::Label*>(&c)) texts.add(label->getText());
+            if (auto* button = dynamic_cast<juce::Button*>(&c)) texts.add(button->getButtonText());
+            if (auto* tabs = dynamic_cast<juce::TabbedComponent*>(&c)) {
+                texts.addArray(tabs->getTabNames());
+                for (int i = 0; i < tabs->getNumTabs(); ++i) collect(*tabs->getTabContentComponent(i));
+            }
+            for (auto* child : c.getChildren()) collect(*child);
+        };
+        for (auto* child : editor->getChildren())
+            if (auto* dialog = dynamic_cast<suite::ExtendedSettingsDialog*>(child)) collect(*dialog);
+        const juce::StringArray unread{ "Realtime Quality:", "Offline Render Quality:", "HW Safety Buffer:",
+            "CPU Multicore Processing", "OpenGL UI Acceleration (restart editor)", "Pitch Bend Override:",
+            "Enable MPE (Per-Note Bend / Slide CC74 / Pressure)", "Assignable Macros (1-8):", "Master A4 (Hz):",
+            "Fine Tune (cents):", "Load Scala (.scl)...", "Load Keyboard Map (.kbm)...", "Load AnaMark (.tun)...",
+            "Reset to 12-TET", "Polyphony Limit (0=Def):", "Vintage Drift:", "Stereo Voice Spread:",
+            "Voice Steal Priority:", "Mono Note Priority:", "Show Docked Bottom Hover Parameter Bar",
+            "Show On-Screen Keyboard", "Post-FX" };
+        const auto shown = std::find_if(unread.begin(), unread.end(), [&](const juce::String& t) { return texts.contains(t); });
+        if (shown != unread.end())
+            return fail("Extended Settings shows the unread setting " + shown->toStdString());
+        if (!texts.contains("Velocity Curve:") || !texts.contains("Aftertouch Curve:"))
+            return fail("Extended Settings walk found no MIDI tab controls");
+        editor->setSettingsOverlayVisible(false);
+        std::cout << "  [PASS] Extended Settings shows only settings the plugin reads.\n";
+    }
+
     // -------------------------------------------------------------------------
     // 9. PopupMenu Live Open + Editor Teardown Safety + State Round-Trip
     // -------------------------------------------------------------------------
