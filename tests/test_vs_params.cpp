@@ -138,6 +138,14 @@ void testOsLcdLabels() {
     CHECK(formatValue(spec(ParamId::ArpRate), 0) == "EXT", "Arp rate 0 is the external clock");
 }
 
+void testSplitPointKey() {
+    const auto& s = spec(ParamId::SplitPoint);
+    std::array<uint8_t, kEditBufferBytes> ram{};
+    ram[s.workRamOffset] = 61; // VS Factory Set 1 split programs
+    CHECK(readParamFromWorkRam(s, ram.data()) == 61 && formatValue(s, 61) == "C#4" && formatValue(s, 96) == "C7",
+          "Split Point reads and names the MIDI key stored at $C03C");
+}
+
 } // namespace
 
 int main() {
@@ -145,6 +153,7 @@ int main() {
     testScaledNrpnExactRoundTrip();
     testWorkRamAndCuratedModMatrix();
     testOsLcdLabels();
+    testSplitPointKey();
     std::printf("test_vs_params: %s (%d failures)\n", gFails == 0 ? "PASS" : "FAIL", gFails);
     return gFails == 0 ? 0 : 1;
 }
