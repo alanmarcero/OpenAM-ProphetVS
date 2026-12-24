@@ -13,10 +13,12 @@ All screenshots in `docs/screenshots/` are rendered deterministically via the he
 
 ## Reproducing Locally
 
+The images are rendered with the OS r1.2 ROM loaded, so the status pill reads `ROM OK`. Put your own ROM in one of the folders the README lists, for example `<Documents>/OpenAM-ProphetVS/roms/`, before you run these commands. With `--norom`, or with no ROM found, the pill reads `NO ROM`.
+
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target OpenAmPvsShot
-./build/OpenAmPvsShot_artefacts/Release/OpenAmPvsShot --demo --norom --out docs/screenshots/preview.png
-./build/OpenAmPvsShot_artefacts/Release/OpenAmPvsShot --demo --norom --expanded --out docs/screenshots/editor_expanded.png
-./build/OpenAmPvsShot_artefacts/Release/OpenAmPvsShot --demo --norom --filter --out docs/screenshots/filter_edit.png
+./build/OpenAmPvsShot_artefacts/Release/OpenAmPvsShot --demo --out docs/screenshots/preview.png
+./build/OpenAmPvsShot_artefacts/Release/OpenAmPvsShot --demo --expanded --out docs/screenshots/editor_expanded.png
+./build/OpenAmPvsShot_artefacts/Release/OpenAmPvsShot --demo --filter --out docs/screenshots/filter_edit.png
 ```
