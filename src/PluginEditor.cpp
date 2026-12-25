@@ -289,14 +289,21 @@ private:
     // Right-click and Alt-click leave the editor open.
     struct LeftClickButton final : juce::TextButton {
         using juce::TextButton::TextButton;
+        // Decide at mouseDown so a mid-drag modifier change cannot close the editor.
         void mouseDown(const juce::MouseEvent& e) override {
-            if (!e.mods.isPopupMenu() && !e.mods.isAltDown())
+            menuGesture_ = e.mods.isPopupMenu() || e.mods.isAltDown();
+            if (!menuGesture_)
                 juce::TextButton::mouseDown(e);
         }
         void mouseDrag(const juce::MouseEvent& e) override {
-            if (!e.mods.isPopupMenu() && !e.mods.isAltDown())
+            if (!menuGesture_)
                 juce::TextButton::mouseDrag(e);
         }
+        void mouseUp(const juce::MouseEvent& e) override {
+            if (!menuGesture_)
+                juce::TextButton::mouseUp(e);
+        }
+        bool menuGesture_ = false;
     };
 
     OpenAmProphetVsProcessor& proc_;
