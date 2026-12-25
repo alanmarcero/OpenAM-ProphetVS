@@ -15,7 +15,7 @@ namespace pvsui {
 // Picture-esque 1986 Prophet VS 61-key hardware clone,
 // authentic U-notched Pitch/Mod wheels, 3-tier optical bloom, slim studio utility bar,
 // and collapsible 143-parameter Prophet VS Editor Deck.
-class ProphetVsPanel : public juce::Component, private juce::Timer {
+class ProphetVsPanel : public juce::Component, public juce::TooltipClient, private juce::Timer {
 public:
     static constexpr int kLogicalW   = 1440;
     static constexpr int kUtilityH   = 34;
@@ -74,6 +74,7 @@ public:
     // Geometry & test inspection hooks.
     const ProphetVsEditorDeck& editorDeck() const noexcept { return editorDeck_; }
     const std::vector<SwitchSpec>& switchSpecs() const noexcept { return switches_; }
+    juce::String getTooltip() override;
     juce::Rectangle<float> getSwitchRect(pvs::ButtonId id) const noexcept;
     juce::Rectangle<float> getEditorToggleRect() const noexcept;
     juce::Rectangle<float> getBankButtonRect() const noexcept;

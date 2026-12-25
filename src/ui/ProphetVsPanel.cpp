@@ -2970,6 +2970,95 @@ void ProphetVsPanel::mouseWheelMove(const juce::MouseEvent& e, const juce::Mouse
     }
 }
 
+juce::String ProphetVsPanel::getTooltip() {
+    if (hoverEditorSlot_ >= 0)
+        return pvsparams::spec(editorDeck_.controlSlots()[static_cast<size_t>(hoverEditorSlot_)].id).fullName;
+    if (hoverSwitch_ >= 0 && static_cast<size_t>(hoverSwitch_) < switches_.size()) {
+        switch (switches_[static_cast<size_t>(hoverSwitch_)].id) {
+            case pvs::ButtonId::SelectOsc:     return "Oscillator Select (A / B / C / D)";
+            case pvs::ButtonId::SelectEnv:     return "Envelope Select (Mix / Filter / Amp)";
+            case pvs::ButtonId::SelectLfo:     return "LFO Select (1 / 2)";
+            case pvs::ButtonId::Enter:         return "Enter";
+            case pvs::ButtonId::OscWave:       return "Oscillator Wave";
+            case pvs::ButtonId::OscCoarse:     return "Oscillator Coarse Frequency";
+            case pvs::ButtonId::OscFine:       return "Oscillator Fine Frequency";
+            case pvs::ButtonId::FilterCutoff:  return "Filter Cutoff";
+            case pvs::ButtonId::FilterRes:     return "Filter Resonance";
+            case pvs::ButtonId::FilterEnvAmt:  return "Filter Envelope Amount";
+            case pvs::ButtonId::EnvPoint:      return "Envelope Point Select";
+            case pvs::ButtonId::EnvRate:       return "Envelope Rate";
+            case pvs::ButtonId::EnvLevel:      return "Envelope Level";
+            case pvs::ButtonId::EnvLoop:       return "Envelope Loop";
+            case pvs::ButtonId::EnvRepeat:     return "Envelope Repeat";
+            case pvs::ButtonId::LfoShape:      return "LFO Shape";
+            case pvs::ButtonId::LfoRate:       return "LFO Rate";
+            case pvs::ButtonId::ModSource:     return "Modulation Source Select";
+            case pvs::ButtonId::ModDest:       return "Modulation Destination Select";
+            case pvs::ButtonId::Unison:        return "Unison / Detune";
+            case pvs::ButtonId::Glide:         return "Glide";
+            case pvs::ButtonId::VoicePan:      return "Voice Pan";
+            case pvs::ButtonId::ProgramVol:    return "Program Volume";
+            case pvs::ButtonId::ChorusLeft:    return "Chorus Left";
+            case pvs::ButtonId::ChorusRight:   return "Chorus Right";
+            case pvs::ButtonId::ChorusRateDep: return "Chorus Rate / Depth";
+            case pvs::ButtonId::EditWaveform:  return "Edit Waveform";
+            case pvs::ButtonId::Name:          return "Program Name";
+            case pvs::ButtonId::CompareMix:    return "Review Program";
+            case pvs::ButtonId::Store:         return "Store Program";
+            case pvs::ButtonId::Split:         return "Split Mode";
+            case pvs::ButtonId::Link:          return "Link Select";
+            case pvs::ButtonId::Double:        return "Double Mode";
+            case pvs::ButtonId::Key0:          return "Program Digit 0";
+            case pvs::ButtonId::Key1:          return "Program Digit 1";
+            case pvs::ButtonId::Key2:          return "Program Digit 2";
+            case pvs::ButtonId::Key3:          return "Program Digit 3";
+            case pvs::ButtonId::Key4:          return "Program Digit 4";
+            case pvs::ButtonId::Key5:          return "Program Digit 5";
+            case pvs::ButtonId::Key6:          return "Program Digit 6";
+            case pvs::ButtonId::Key7:          return "Program Digit 7";
+            case pvs::ButtonId::Key8:          return "Program Digit 8";
+            case pvs::ButtonId::Key9:          return "Program Digit 9";
+            case pvs::ButtonId::CartInt:       return "Cartridge / Internal Bank";
+            case pvs::ButtonId::ArpOn:         return "Arpeggiator On/Off / Rate";
+            case pvs::ButtonId::ArpHold:       return "Arpeggiator Latch / Transpose";
+            case pvs::ButtonId::ArpOptions:    return "Arpeggiator Option Select";
+            case pvs::ButtonId::MidiChannels:  return "MIDI Channel L/R";
+            case pvs::ButtonId::MidiOptions:   return "MIDI Option Select";
+            case pvs::ButtonId::PitchWheelRng: return "Pitch Wheel Range";
+            case pvs::ButtonId::MasterTune:    return "Master Tune";
+        }
+    }
+    if (hoverTopAction_ >= 0) {
+        switch (hoverTopAction_) {
+            case ActLoadRom:   return "Load OS ROM";
+            case ActImportSyx: return "Import SysEx";
+            case ActSaveSyx:   return "Save SysEx";
+            case ActDacMode:   return "DAC Mode (12-Bit / Linear)";
+            case ActVector:    return "Vector Envelope Editor";
+            case ActAbA:       return "A/B Compare Slot A";
+            case ActAbB:       return "A/B Compare Slot B";
+            case ActUndo:      return "Undo";
+            case ActRedo:      return "Redo";
+            case ActSettings:  return "Extended Settings";
+            case ActPanic:     return "MIDI Panic";
+            default:           break;
+        }
+    }
+    if (hoverPatchStep_ == 0) return "Previous Program";
+    if (hoverPatchStep_ == 1) return "Next Program";
+    if (hoverBankBtn_)        return "Select Program Bank";
+    if (hoverPatchBanner_)    return "Open Patch Library";
+    if (hoverEditorToggle_)   return "Show / Hide Parameter Editor Deck";
+    if (hoverCartPort_)       return "ROM / RAM Cartridge Slot";
+    if (hoverJoystick_)       return "Vector Joystick";
+    if (hoverPitchWheel_)     return "Pitch Wheel";
+    if (hoverModWheel_)       return "Mod Wheel";
+    if (hoverDataSlider_)     return "Data Entry Slider";
+    if (hoverMasterVol_)      return "Master Volume";
+    if (hoverBalance_)        return "Stereo Balance";
+    return {};
+}
+
 void ProphetVsPanel::mouseMove(const juce::MouseEvent& e) {
     const auto lp = toLogical(e.position);
 

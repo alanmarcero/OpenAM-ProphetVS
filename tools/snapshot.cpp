@@ -699,6 +699,38 @@ bool runUiVerificationSuite() {
         std::cout << "  [PASS] Vector Editor menus open on right-click and Alt-click without edits or closing.\n";
     }
 
+    // Hovering a deck control, faceplate switch, performance control, top action, or unison control shows its name.
+    {
+        panel.setEditorExpanded(true);
+        const auto& slot = panel.editorDeck().controlSlots().front();
+        panel.mouseMove(makeSynthMouse(panel, slot.bounds.getCentre(), juce::ModifierKeys()));
+        const auto deckTip = panel.getTooltip();
+        panel.mouseMove(makeSynthMouse(panel, panel.getSwitchRect(pvs::ButtonId::FilterCutoff).getCentre(), juce::ModifierKeys()));
+        const auto swTip = panel.getTooltip();
+        panel.mouseMove(makeSynthMouse(panel, panel.getTopActionRect(0).getCentre(), juce::ModifierKeys()));
+        const auto topTip = panel.getTooltip();
+        panel.mouseMove(makeSynthMouse(panel, panel.getJoystickRect().getCentre(), juce::ModifierKeys()));
+        const auto joyTip = panel.getTooltip();
+        if (deckTip != pvsparams::spec(slot.id).fullName || swTip != "Filter Cutoff"
+            || topTip != "Load OS ROM" || joyTip != "Vector Joystick")
+            return fail("Hover text is missing on a deck, switch, utility, or performance control");
+        const auto& children = panel.getChildren();
+        const auto stripIt = std::find_if(children.begin(), children.end(), [](juce::Component* c) {
+            return dynamic_cast<suite::AnalogUnisonStrip*>(c) != nullptr;
+        });
+        if (stripIt == children.end())
+            return fail("unison strip not found");
+        auto* stripForTip = static_cast<suite::AnalogUnisonStrip*>(*stripIt);
+        const juce::MouseEvent stripMove(juce::Desktop::getInstance().getMainMouseSource(), { 24.0f, 34.0f },
+                                         juce::ModifierKeys(), 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                         stripForTip, stripForTip, juce::Time::getCurrentTime(),
+                                         { 24.0f, 34.0f }, juce::Time::getCurrentTime(), 1, false);
+        stripForTip->mouseMove(stripMove);
+        if (stripForTip->getTooltip().isEmpty())
+            return fail("Hover text is missing on the Analog Unison strip");
+        std::cout << "  [PASS] Panel, utility, unison, performance, and deck controls show their names on hover.\n";
+    }
+
     // The ANALOG menu reaches Lock Param, CC Assignment and Value for the unison parameters.
     {
         suite::AnalogUnisonStrip* strip = nullptr;

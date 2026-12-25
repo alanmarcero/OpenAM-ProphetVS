@@ -136,7 +136,7 @@ struct AnalogUnisonParamRefs
 // Period-authentic hardware UNISON control strip / module shared across subtractive instruments.
 // Provides [UNISON] On/Off button + LED, [ANALOG] mode switch with right-click Model/Body/Vintage
 // popup menu, and VOICES / DETUNE / SPREAD faders or rotary knobs with 1:1 gesture pairing.
-class AnalogUnisonStrip final : public juce::Component
+class AnalogUnisonStrip final : public juce::Component, public juce::TooltipClient
 {
 public:
     enum class LayoutKind : uint8_t { WideStrip = 0, CompactBox = 1 };
@@ -215,6 +215,18 @@ public:
     void setScrollWheelEnabled(bool enabled) noexcept { scrollEnabled_ = enabled; }
     bool isUnisonEnabled() const noexcept { return cached_.enabled; }
     int unisonModel() const noexcept { return cached_.model; }
+
+    juce::String getTooltip() override
+    {
+        switch (hoveredItem_) {
+            case 0: return "Unison";
+            case 1: return "Unison Model";
+            case 2: return "Unison Voices";
+            case 3: return "Unison Detune";
+            case 4: return "Unison Spread";
+            default: return {};
+        }
+    }
 
     void syncFromProcessor()
     {
