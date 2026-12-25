@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.7
+
+- Hovering over any panel switch, performance control, utility button, unison control or editor-deck parameter shows its name. Before, none of the 221 controls showed hover text.
+
 ## 2.0.6
 
 - In ROM mode, changing Link Program in Single mode keeps the program and its unsaved edits, and Split and Double use the new value. Before, the change restarted OS r1.2, which reloaded the program and set Link Program back to 00.
