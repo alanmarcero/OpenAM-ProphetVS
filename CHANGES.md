@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.6
+
+- In ROM mode, changing Link Program in Single mode keeps the program and its unsaved edits, and Split and Double use the new value. Before, the change restarted OS r1.2, which reloaded the program and set Link Program back to 00.
+- Arp Mode offers NORM, LATCH and EXTND only, as OS r1.2 does. Before, the menu had an unnamed fourth mode, and in ROM mode choosing LATCH set NORMAL and choosing EXTND set AUTO-LATCH. A saved state that holds the fourth mode loads as EXTND.
+- Split Point text names keys as the LCD and the manual do: MIDI 36 reads C1 and MIDI 60 reads C3. Before, the editor deck and host text read one octave higher than the LCD. Saved states and automation keep the same key.
+- In the Vector Editor, a right-click or Alt-click on Close leaves the editor open, as on the other controls. Before, either click closed the editor.
+
 ## 2.0.5
 
 - In ROM mode, fast host automation or mapped MIDI CC changes do not delay notes and note-offs. OS r1.2 receives the newest value once it has read the previous one. Before, 200 Osc A Wave changes in 2 s delayed the next note-off by about 4 s.
