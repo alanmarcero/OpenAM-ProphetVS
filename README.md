@@ -1,6 +1,6 @@
 # OpenAM-ProphetVS
 
-Hardware-level emulator of the 1986 Prophet VS 8-voice hybrid vector synthesizer, packaged as a cross-platform VST3, AU, LV2, CLAP, and Standalone instrument (Windows, macOS Universal `arm64;x86_64`, and Linux). It executes the original Motorola MC68000 firmware ROM (`OS r1.2`) at 8.000 MHz and drives component-level models of the 4 custom I-625 12-bit digital oscillator chips, 4x CEM5510 + 2x CEM5530 sample-and-hold DAC banks, 8x Curtis CEM3379 analog filter/VCA/pan voice chips, and dual analog BBD stereo chorus directly from the 68000's live bus writes.
+Hardware-level emulator of the 1986 Prophet VS 8-voice hybrid vector synthesizer, packaged as a cross-platform VST3, AU, LV2, CLAP, and Standalone instrument (Windows, macOS Universal `arm64;x86_64`, and Linux). It executes the original Motorola MC68000 firmware ROM (`OS r1.2`) at 8.000 MHz and drives component-level models of the 4 custom I-625 12-bit digital oscillator chips, 4x CEM5510 + 2x CEM5530 sample-and-hold DAC banks, 8x CEM3379 analog filter/VCA/pan voice chips, and dual analog BBD stereo chorus directly from the 68000's live bus writes.
 
 Unofficial independent preservation project.
 
@@ -69,7 +69,7 @@ Full SHA-256 checksums, upstream URLs, and SysEx wire specifications are documen
 | Digital oscillators | 4x I-625 chips (`$016000..$01607F`, `$E801..$EB01`) | 32 digital oscillators (8 voices x 4 oscillators A/B/C/D) clocked at 31,250 Hz (`8 MHz / 256`, 19-bit phase accumulator), live 12-bit signed Wave RAM upload ports, dual wave banks, 4 pre-decimated octave tables, and bit-3 LFSR noise mode (Wave #127). |
 | Control DAC banks | 4x CEM5510 (32-ch) + 2x CEM5530 (30-ch) S&H DACs (`$E700..$E77A`) | All 62 analog CVs latched live from the 68000: 32 vector mix gains, 8 VCA CVs, 8 VCF Cutoff CVs, 8 Stereo Pan CVs, L/R Resonance, Dual BBD Chorus LFOs, and gain-compensated Master Volume/Balance. |
 | Peripherals | MC6850 ACIA, HD44780 16x2 EL LCD, MC68B01 scanner, 51-switch matrix, 8-ch ADC | Bidirectional MIDI In/Out and `.syx`/`.mid` at 31,250 bps (`$E001/$E003`); 5x7 dot-matrix LCD with live CGRAM glyphs (`$E101/$E103`); 51-switch matrix (`$E302..$E30F`); dual 7-seg + audio/chorus relays + EL backlight latch `$E400` bit 11 (`BKLT EN`); 10 round 3 mm red switch LEDs (`$E500`); 8-channel multiplexed ADC (`$E600..$E60E` / `$EF01`). |
-| Analog voices and chorus | 8x Curtis CEM3379 VCF/VCA/Panner + Dual BBD Chorus (`dsp/`) | Switchable authentic 12-bit 31.25 kHz ZOH DAC readout or linear interpolation; 2x-oversampled ZDF/TPT 4-pole OTA ladder (`-24 dB/oct`) with differential-pair saturation and equal-power panning; dual analog stereo BBD chorus. |
+| Analog voices and chorus | 8x CEM3379 VCF/VCA/Panner + Dual BBD Chorus (`dsp/`) | Switchable authentic 12-bit 31.25 kHz ZOH DAC readout or linear interpolation; 2x-oversampled ZDF/TPT 4-pole OTA ladder (`-24 dB/oct`) with differential-pair saturation and equal-power panning; dual analog stereo BBD chorus. |
 
 ## Building from source
 
