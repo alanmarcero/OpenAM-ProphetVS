@@ -286,11 +286,24 @@ private:
         }
     };
 
+    // Right-click and Alt-click leave the editor open.
+    struct LeftClickButton final : juce::TextButton {
+        using juce::TextButton::TextButton;
+        void mouseDown(const juce::MouseEvent& e) override {
+            if (!e.mods.isPopupMenu() && !e.mods.isAltDown())
+                juce::TextButton::mouseDown(e);
+        }
+        void mouseDrag(const juce::MouseEvent& e) override {
+            if (!e.mods.isPopupMenu() && !e.mods.isAltDown())
+                juce::TextButton::mouseDrag(e);
+        }
+    };
+
     OpenAmProphetVsProcessor& proc_;
     pvsui::ProphetVsPanel& panel_;
     std::function<void()> onClose_;
     OpenAmProphetVsProcessor::UiSnapshot snap_;
-    juce::TextButton closeBtn_{ "Close" };
+    LeftClickButton closeBtn_{ "Close" };
     std::array<MenuSlider, 4> waveSliders_;
     std::array<juce::Rectangle<float>, 4> waveRects_{};
     juce::Rectangle<float> diamondArea_;
