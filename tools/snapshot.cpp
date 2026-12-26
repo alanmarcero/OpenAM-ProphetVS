@@ -136,6 +136,10 @@ void fillLcdAscii(OpenAmProphetVsProcessor::UiSnapshot& snap, const char* row0, 
 }
 
 OpenAmProphetVsProcessor::UiSnapshot makeDemoSnapshot(OpenAmProphetVsProcessor& proc, bool filterMode) {
+    if (!filterMode) {
+        proc.uiSelectProgram(proc.getCurrentProgram());
+        pumpAudio(proc, 8);
+    }
     auto snap = proc.getUiSnapshot();
     snap.lcdBacklightOn = true;
     snap.ledChorusL = true;
@@ -159,7 +163,16 @@ OpenAmProphetVsProcessor::UiSnapshot makeDemoSnapshot(OpenAmProphetVsProcessor& 
         fillLcdAscii(snap, "FILTER CUTOFF 68", "RES:26   ENV:42 ");
         return snap;
     }
-    fillLcdAscii(snap, "00 ZENNY 1      ", "INT BANK  SET 1 ");
+    if (!snap.romLoaded || !juce::String(snap.lcdAscii0).containsIgnoreCase(juce::String(snap.programName).trim())) {
+        char row0[32]{};
+        std::snprintf(row0, sizeof(row0), "%02d %-13.13s", snap.currentProgram, snap.programName);
+        juce::String bankLabel = snap.ledCart ? "CARTRIDGE BANK" : "INTERNAL BANK";
+        const auto& banks = OpenAmProphetVsProcessor::bundledBanks();
+        const int bIdx = snap.ledCart ? snap.activeCartBankIdx : snap.activeBankIdx;
+        if (bIdx >= 0 && static_cast<size_t>(bIdx) < banks.size())
+            bankLabel = juce::String(banks[static_cast<size_t>(bIdx)].displayName).toUpperCase();
+        fillLcdAscii(snap, row0, bankLabel.paddedRight(' ', 16).substring(0, 16).toRawUTF8());
+    }
     return snap;
 }
 
@@ -929,6 +942,15 @@ bool runUiVerificationSuite() {
                 editor->setSettingsOverlayVisible(false);
                 if (maxRomLblH < 180)
                     return fail("Wave 2D: ExtendedSettingsDialog ROM status label height too short (" + std::to_string(maxRomLblH) + " < 180)");
+
+                // Demo snapshot LCD must match the active program name in the top bar (never stale hardcoded patch text)
+                proc.uiSelectProgram(0);
+                const auto demoSnap = makeDemoSnapshot(proc, false);
+                const juce::String activeProgName = juce::String(demoSnap.programName).trim();
+                const juce::String demoLcd = juce::String(demoSnap.lcdAscii0) + " " + juce::String(demoSnap.lcdAscii1);
+                if (activeProgName.isEmpty() || !demoLcd.containsIgnoreCase(activeProgName))
+                    return fail("Demo snapshot LCD (" + demoLcd.toStdString()
+                                + ") does not match active program '" + activeProgName.toStdString() + "'");
             }
         }
 
