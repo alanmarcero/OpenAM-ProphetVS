@@ -180,6 +180,9 @@ ProphetVsPanel::ProphetVsPanel(OpenAmProphetVsProcessor& proc)
     unisonStrip_.onParamGroupMenu = [this](const std::vector<juce::String>& ids) {
         openUnifiedParamMenu(ids, unisonRect_);
     };
+    unisonStrip_.onResetOverride = [this](const char* id) {
+        proc_.midiCc().clearOverride(id);
+    };
     addAndMakeVisible(unisonStrip_);
     unisonStrip_.syncFromProcessor();
     layoutUnisonStrip();
@@ -275,14 +278,36 @@ void ProphetVsPanel::releaseAllPerformanceInputs() {
         repaint();
 }
 
+void ProphetVsPanel::setOverlayBlockingQwerty(bool blocked) {
+    if (overlayBlockingQwerty_ == blocked)
+        return;
+    overlayBlockingQwerty_ = blocked;
+    if (!blocked)
+        return;
+    bool changed = false;
+    for (size_t i = 0; i < 25; ++i) {
+        if (qwertyHeld_[i]) {
+            qwertyHeld_[i] = false;
+            proc_.uiNoteOff(kQwertyMap[i].midiNote);
+            snap_.heldNotes[static_cast<size_t>(kQwertyMap[i].midiNote)] = false;
+            changed = true;
+        }
+    }
+    if (changed && !isDestroying_)
+        repaint();
+}
+
 void ProphetVsPanel::syncQwertyKeys(const std::function<bool(int)>& isKeyDownFn,
                                     juce::ModifierKeys mods) {
     if (!qwertyEnabled_)
         return;
-    const bool blockNewNotes = mods.isCommandDown() || mods.isCtrlDown() || mods.isAltDown();
+    const bool focusBlocked = overlayBlockingQwerty_
+        || (dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr)
+        || (juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0);
+    const bool blockNewNotes = focusBlocked || mods.isCommandDown() || mods.isCtrlDown() || mods.isAltDown();
     bool changed = false;
     for (size_t i = 0; i < 25; ++i) {
-        const bool down = isKeyDownFn(kQwertyMap[i].keyCode);
+        const bool down = focusBlocked ? false : isKeyDownFn(kQwertyMap[i].keyCode);
         const int note = kQwertyMap[i].midiNote;
         if (qwertyHeld_[i] && !down) {
             qwertyHeld_[i] = false;
@@ -330,9 +355,11 @@ void ProphetVsPanel::timerCallback() {
         }
     }
 
-    // Live QWERTY scanning when this window owns focus.
-    if (qwertyEnabled_ && hasKeyboardFocus(true)) {
-        syncQwertyKeys([](int code) { return juce::KeyPress::isKeyCurrentlyDown(code); },
+    // Live QWERTY scanning when this window owns focus (or releasing held notes if focus shifted).
+    const bool anyHeld = std::any_of(qwertyHeld_.begin(), qwertyHeld_.end(), [](bool h) { return h; });
+    if (qwertyEnabled_ && (hasKeyboardFocus(true) || anyHeld)) {
+        const bool hasFocus = hasKeyboardFocus(true);
+        syncQwertyKeys([hasFocus](int code) { return hasFocus && juce::KeyPress::isKeyCurrentlyDown(code); },
                        juce::ModifierKeys::getCurrentModifiersRealtime());
     }
 
@@ -2066,12 +2093,21 @@ void ProphetVsPanel::applyEditorParam(pvsparams::ParamId id, int rawVal) {
 void ProphetVsPanel::applyDiscreteEditorParam(pvsparams::ParamId id, int rawVal) {
     const auto& s = pvsparams::spec(id);
     const int clamped = pvsparams::clampParam(s, rawVal);
-    if (snap_.getParamValue(id) == clamped)
+    const bool hadOverride = proc_.midiCc().clearOverride(s.apvtsId);
+    if (!hadOverride && snap_.getParamValue(id) == clamped)
         return;
     auto* p = proc_.apvts().getParameter(s.apvtsId);
     if (p != nullptr)
         p->beginChangeGesture();
-    applyEditorParam(id, clamped);
+    if (hadOverride && snap_.getParamValue(id) == clamped) {
+        proc_.uiSetSynthParam(id, clamped, true);
+        if (!snapshotOverrideActive_)
+            snap_ = proc_.getUiSnapshot();
+        lastVisualHash_ = hashVisualSnapshot(snap_, editorExpanded_, deterministicRender_);
+        repaint();
+    } else {
+        applyEditorParam(id, clamped);
+    }
     if (p != nullptr)
         p->endChangeGesture();
 }
@@ -2092,13 +2128,14 @@ void ProphetVsPanel::stepEditorParamByWheel(pvsparams::ParamId id, float deltaY,
 
 void ProphetVsPanel::applyContinuousHostParam(const juce::String& apvtsId, float rawVal,
                                               const std::function<void(float)>& applyFn) {
+    const bool hadOverride = proc_.midiCc().clearOverride(apvtsId);
     auto* p = proc_.apvts().getParameter(apvtsId);
     if (p == nullptr) {
         applyFn(rawVal);
         return;
     }
     const float targetNorm = p->convertTo0to1(rawVal);
-    if (std::abs(p->getValue() - targetNorm) < 1e-5f)
+    if (!hadOverride && std::abs(p->getValue() - targetNorm) < 1e-5f)
         return;
     p->beginChangeGesture();
     applyFn(rawVal);
@@ -2166,7 +2203,8 @@ void ProphetVsPanel::openUnifiedParamMenu(const std::vector<juce::String>& param
                 const int valIdx = sel - 20000;
                 if (valIdx >= 0 && valIdx < static_cast<int>(vals.size())) {
                     auto* p = safe->proc_.apvts().getParameter(pid);
-                    if (p != nullptr && std::abs(p->getValue() - vals[static_cast<size_t>(valIdx)]) >= 1e-4f) {
+                    if (p != nullptr && (safe->proc_.midiCc().hasOverride(pid)
+                                         || std::abs(p->getValue() - vals[static_cast<size_t>(valIdx)]) >= 1e-4f)) {
                         safe->proc_.midiCc().applyValueMenuItem(pid, sel, vals, 20000);
                         safe->refreshSnapshot();
                     }
@@ -2211,7 +2249,8 @@ void ProphetVsPanel::openUnifiedParamMenu(const std::vector<juce::String>& param
                 const int valIdx = (sel - 20000) % 100;
                 if (idx < paramIds.size() && valIdx >= 0 && valIdx < static_cast<int>(allVals[idx].size())) {
                     auto* p = safe->proc_.apvts().getParameter(paramIds[idx]);
-                    if (p != nullptr && std::abs(p->getValue() - allVals[idx][static_cast<size_t>(valIdx)]) >= 1e-4f) {
+                    if (p != nullptr && (safe->proc_.midiCc().hasOverride(paramIds[idx])
+                                         || std::abs(p->getValue() - allVals[idx][static_cast<size_t>(valIdx)]) >= 1e-4f)) {
                         safe->proc_.midiCc().applyValueMenuItem(paramIds[idx], sel, allVals[idx],
                                                                 20000 + static_cast<int>(idx) * 100);
                         safe->refreshSnapshot();
@@ -2779,7 +2818,9 @@ void ProphetVsPanel::mouseDrag(const juce::MouseEvent& e) {
     }
 }
 
-void ProphetVsPanel::mouseUp(const juce::MouseEvent&) {
+void ProphetVsPanel::mouseUp(const juce::MouseEvent& e) {
+    if (e.mods.isRightButtonDown() && !e.mods.isLeftButtonDown())
+        return;
     endActiveGestures();
 
     if (dragPitchWheel_) {
@@ -2847,18 +2888,20 @@ void ProphetVsPanel::mouseDoubleClick(const juce::MouseEvent& e) {
         return;
     }
     if (joystickRect_.contains(lp)) {
+        const bool hadX = proc_.midiCc().clearOverride("joyX");
+        const bool hadY = proc_.midiCc().clearOverride("joyY");
         auto* px = proc_.apvts().getParameter("joyX");
         auto* py = proc_.apvts().getParameter("joyY");
-        const bool movedX = (px != nullptr && std::abs(px->getValue() - 0.5f) >= 1e-4f);
-        const bool movedY = (py != nullptr && std::abs(py->getValue() - 0.5f) >= 1e-4f);
+        const bool movedX = hadX || std::abs(snap_.joyX) >= 1e-4f || (px != nullptr && std::abs(px->getValue() - 0.5f) >= 1e-4f);
+        const bool movedY = hadY || std::abs(snap_.joyY) >= 1e-4f || (py != nullptr && std::abs(py->getValue() - 0.5f) >= 1e-4f);
         if (movedX || movedY) {
-            if (movedX) px->beginChangeGesture();
-            if (movedY) py->beginChangeGesture();
+            if (movedX && px != nullptr) px->beginChangeGesture();
+            if (movedY && py != nullptr) py->beginChangeGesture();
             snap_.joyX = 0.0f;
             snap_.joyY = 0.0f;
             proc_.uiSetJoystick(0.0f, 0.0f, true);
-            if (movedY) py->endChangeGesture();
-            if (movedX) px->endChangeGesture();
+            if (movedY && py != nullptr) py->endChangeGesture();
+            if (movedX && px != nullptr) px->endChangeGesture();
             repaint();
         }
         return;

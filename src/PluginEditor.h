@@ -36,6 +36,8 @@ private:
 
     void openPatchBrowserOverlay();
     void openExtendedSettingsOverlay();
+    void stopBrowserAudition();
+    void updateOverlayQwertyBlock();
     void applyUiPreferences(const suite::ExtendedSettings& s);
     void updateAspectAndSize(bool expanded, int preferredWidth);
     suite::ToolbarTheme buildProphetOverlayTheme() const;

@@ -43,26 +43,30 @@ inline std::unique_ptr<juce::AudioProcessorParameterGroup> createAnalogUnisonPar
     grp->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{kParamUnisonDetune, 1}, "Unison Detune",
         juce::NormalisableRange<float>(0.0f, 50.0f, 0.1f), 14.0f,
-        juce::AudioParameterFloatAttributes().withStringFromValueFunction(
-            [](float v, int) { return juce::String(v, 1) + " ct"; })));
+        juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction([](float v, int) { return juce::String(v, 1) + " ct"; })
+            .withValueFromStringFunction([](const juce::String &s) { return s.trim().getFloatValue(); })));
 
     grp->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{kParamUnisonSpread, 1}, "Unison Spread",
         juce::NormalisableRange<float>(0.0f, 100.0f, 0.5f), 75.0f,
-        juce::AudioParameterFloatAttributes().withStringFromValueFunction(
-            [](float v, int) { return juce::String(juce::roundToInt(v)) + "%"; })));
+        juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction([](float v, int) { return juce::String(juce::roundToInt(v)) + "%"; })
+            .withValueFromStringFunction([](const juce::String &s) { return s.trim().trimCharactersAtEnd("%").trim().getFloatValue(); })));
 
     grp->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{kParamUnisonBody, 1}, "Unison Body Anchor",
         juce::NormalisableRange<float>(0.0f, 100.0f, 1.0f), 100.0f,
-        juce::AudioParameterFloatAttributes().withStringFromValueFunction(
-            [](float v, int) { return juce::String(juce::roundToInt(v)) + "%"; })));
+        juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction([](float v, int) { return juce::String(juce::roundToInt(v)) + "%"; })
+            .withValueFromStringFunction([](const juce::String &s) { return s.trim().trimCharactersAtEnd("%").trim().getFloatValue(); })));
 
     grp->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{kParamUnisonVintage, 1}, "Unison Vintage Drift",
         juce::NormalisableRange<float>(0.0f, 100.0f, 1.0f), 100.0f,
-        juce::AudioParameterFloatAttributes().withStringFromValueFunction(
-            [](float v, int) { return juce::String(juce::roundToInt(v)) + "%"; })));
+        juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction([](float v, int) { return juce::String(juce::roundToInt(v)) + "%"; })
+            .withValueFromStringFunction([](const juce::String &s) { return s.trim().trimCharactersAtEnd("%").trim().getFloatValue(); })));
 
     return grp;
 }
@@ -202,6 +206,7 @@ public:
     std::function<void(const juce::String &paramId, juce::Component &anchor, const juce::MouseEvent &e)> onParamContextMenu;
     // Opens Lock Param, CC Assignment and Value for the ANALOG item's model, body and vintage.
     std::function<void(const std::vector<juce::String> &paramIds)> onParamGroupMenu;
+    std::function<void(const char *paramId)> onResetOverride;
     std::function<void(const char *label)> onUndoCheckpoint;
     std::function<juce::Font(float heightPx, bool mono)> fontProvider;
 
@@ -537,8 +542,10 @@ public:
         syncFromProcessor();
     }
 
-    void mouseUp(const juce::MouseEvent &) override
+    void mouseUp(const juce::MouseEvent &e) override
     {
+        if (e.mods.isRightButtonDown() && !e.mods.isLeftButtonDown())
+            return;
         pressedItem_ = -1;
         const bool wasGesture = gestureOpen_;
         cancelActiveGesture();
@@ -551,11 +558,16 @@ public:
     {
         if (e.mods.isPopupMenu() || e.mods.isAltDown())
             return;
+        cancelActiveGesture();
+        pressedItem_ = -1;
         const int hit = hitTestItem(e.position);
         if (hit < 2)
             return;
         static constexpr float kDefaults[3] = {4.0f, 14.0f, 75.0f};
-        setParamWithGesture(paramIdForItem(hit), kDefaults[hit - 2]);
+        const char *pid = paramIdForItem(hit);
+        if (onResetOverride)
+            onResetOverride(pid);
+        setParamWithGesture(pid, kDefaults[hit - 2]);
         syncFromProcessor();
     }
 
@@ -630,7 +642,10 @@ private:
         buildAnalogModeMenu(menu);
         menuOpen_ = true;
         juce::Component::SafePointer<AnalogUnisonStrip> safe(this);
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
+        auto opts = juce::PopupMenu::Options().withTargetComponent(this);
+        if (!analogBtnRect_.isEmpty())
+            opts = opts.withTargetScreenArea(localAreaToGlobal(analogBtnRect_.toNearestInt()));
+        menu.showMenuAsync(opts,
             [safe](int res) {
                 if (safe == nullptr)
                     return;

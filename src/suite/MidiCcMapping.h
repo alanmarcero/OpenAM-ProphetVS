@@ -201,10 +201,21 @@ public:
 
     std::uint32_t revision() const noexcept { return revision_.load(std::memory_order_relaxed); }
 
-    void clearOverride(juce::StringRef id) noexcept
+    bool hasOverride(juce::StringRef id) const noexcept
     {
-        if (auto *entry = find(id))
-            entry->clearOverride();
+        const auto *entry = find(id);
+        return entry != nullptr && std::isfinite(entry->binding.load(std::memory_order_relaxed).value);
+    }
+
+    bool clearOverride(juce::StringRef id) noexcept
+    {
+        if (auto *entry = find(id)) {
+            if (entry->clearOverride()) {
+                revision_.fetch_add(1, std::memory_order_relaxed);
+                return true;
+            }
+        }
+        return false;
     }
 
     void clearPerformance() noexcept
@@ -439,6 +450,9 @@ public:
             }
             if (count <= 260) {
                 const int step = count <= 130 ? 5 : 10;
+                const int defInt = juce::roundToInt(parameter.convertFrom0to1(parameter.getDefaultValue()));
+                const bool include64 = (lo == 0 && hi == 127)
+                    && (defInt == 64 || parameter.getText(parameter.convertTo0to1(64.0f), 16).contains("0"));
                 const int anchor = (lo == 0 && hi == 254) ? 127 : 0;
                 int prev = lo - 1;
                 auto pushInt = [&](int v) {
@@ -450,14 +464,45 @@ public:
                 };
                 pushInt(lo);
                 const int firstDisp = static_cast<int>(std::ceil(static_cast<double>(lo - anchor) / static_cast<double>(step))) * step;
-                for (int d = firstDisp; anchor + d < hi; d += step)
-                    pushInt(anchor + d);
+                for (int d = firstDisp; anchor + d < hi; d += step) {
+                    const int cand = anchor + d;
+                    if (include64 && prev < 64 && cand > 64)
+                        pushInt(64);
+                    pushInt(cand);
+                }
+                if (include64 && prev < 64 && hi > 64)
+                    pushInt(64);
                 pushInt(hi);
                 return;
             }
         }
-        for (int i = 0; i <= 20; ++i)
-            addValue(static_cast<float>(i) / 20.0f);
+        float zeroCenterNorm = -1.0f;
+        if (range.start < 0.0f && range.end > 0.0f) {
+            zeroCenterNorm = std::clamp(parameter.convertTo0to1(0.0f), 0.0f, 1.0f);
+        } else {
+            const float parsedZero = parameter.getValueForText("0");
+            if (std::isfinite(parsedZero) && parsedZero > 0.001f && parsedZero < 0.999f
+                && parameter.getText(parsedZero, 32).contains("0")) {
+                zeroCenterNorm = parsedZero;
+            }
+        }
+        bool insertedZero = !(zeroCenterNorm > 0.0f && zeroCenterNorm < 1.0f);
+        if (!insertedZero) {
+            for (int i = 0; i <= 20; ++i) {
+                if (std::fabs(static_cast<float>(i) / 20.0f - zeroCenterNorm) < 1e-3f) {
+                    insertedZero = true;
+                    break;
+                }
+            }
+        }
+        for (int i = 0; i <= 20; ++i) {
+            const float norm = static_cast<float>(i) / 20.0f;
+            if (!insertedZero && zeroCenterNorm < norm) {
+                addValue(zeroCenterNorm);
+                insertedZero = true;
+            }
+            addValue(norm);
+        }
     }
 
     bool applyValueMenuItem(juce::StringRef id, int selection, const std::vector<float> &values,
@@ -519,6 +564,54 @@ public:
         return true;
     }
 
+    bool applyDirectValueText(juce::StringRef id, const juce::String &rawText)
+    {
+        auto *e = find(id);
+        if (e == nullptr)
+            return false;
+        const auto txt = rawText.trim();
+        if (txt.isEmpty())
+            return false;
+
+        auto &param = e->parameter;
+        if (auto *choice = dynamic_cast<juce::AudioParameterChoice *>(&param)) {
+            int idx = -1;
+            for (int i = 0; i < choice->choices.size(); ++i) {
+                if (choice->choices[i].trim().equalsIgnoreCase(txt)) {
+                    idx = i;
+                    break;
+                }
+            }
+            if (idx < 0 && txt.containsOnly("0123456789+- "))
+                idx = juce::jlimit(0, std::max(0, choice->choices.size() - 1), txt.getIntValue());
+            if (idx < 0)
+                return false;
+            setNormalizedParam(*e, std::clamp(choice->convertTo0to1(static_cast<float>(idx)), 0.0f, 1.0f));
+            return true;
+        }
+
+        if (auto *intParam = dynamic_cast<juce::AudioParameterInt *>(&param)) {
+            const auto rng = intParam->getNormalisableRange();
+            const int lo = juce::roundToInt(rng.start);
+            const int hi = juce::roundToInt(rng.end);
+            if (hi - lo <= 256) {
+                for (int v = lo; v <= hi; ++v) {
+                    const float candNorm = intParam->convertTo0to1(static_cast<float>(v));
+                    if (param.getText(candNorm, 64).trim().equalsIgnoreCase(txt)) {
+                        setNormalizedParam(*e, std::clamp(candNorm, 0.0f, 1.0f));
+                        return true;
+                    }
+                }
+            }
+        }
+
+        const float norm = param.getValueForText(txt);
+        if (!std::isfinite(norm))
+            return false;
+        setNormalizedParam(*e, std::clamp(norm, 0.0f, 1.0f));
+        return true;
+    }
+
     void promptDirectValueEntry(juce::String id, juce::Component &anchor)
     {
         auto *entry = find(id);
@@ -527,23 +620,16 @@ public:
         auto *aw = new juce::AlertWindow("Enter Value: " + entry->parameter.getName(64),
                                          "Current: " + entry->parameter.getCurrentValueAsText(),
                                          juce::MessageBoxIconType::NoIcon, &anchor);
-        aw->addTextEditor("val", juce::String(entry->effectiveValue()), "Value:");
+        aw->addTextEditor("val", entry->parameter.getCurrentValueAsText(), "Value:");
         aw->addButton("OK", 1, juce::KeyPress(juce::KeyPress::returnKey));
         aw->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
         aw->enterModalState(true,
-            juce::ModalCallbackFunction::create([this, aw, paramId = std::move(id),
+            juce::ModalCallbackFunction::create([this, paramId = std::move(id),
+                                                 safeAw = juce::Component::SafePointer<juce::AlertWindow>(aw),
                                                  safe = juce::Component::SafePointer<juce::Component>(&anchor)](int res) {
-                if (res != 1 || safe == nullptr)
+                if (res != 1 || safe == nullptr || safeAw == nullptr)
                     return;
-                auto *e = find(paramId);
-                if (e == nullptr)
-                    return;
-                const auto txt = aw->getTextEditorContents("val").trim();
-                if (txt.isEmpty())
-                    return;
-                const auto rng = e->parameter.getNormalisableRange();
-                const float parsed = std::clamp(txt.getFloatValue(), rng.start, rng.end);
-                setNormalizedParam(*e, e->parameter.convertTo0to1(parsed));
+                applyDirectValueText(paramId, safeAw->getTextEditorContents("val"));
             }),
             true);
     }
@@ -690,11 +776,17 @@ public:
                 clearOverride();
         }
 
-        void clearOverride() noexcept
+        bool clearOverride() noexcept
         {
             auto previous = binding.load(std::memory_order_relaxed);
-            while (std::isfinite(previous.value)
-                   && !binding.compare_exchange_weak(previous, {previous.cc, kUnsetValue}, std::memory_order_relaxed)) {}
+            bool cleared = false;
+            while (std::isfinite(previous.value)) {
+                if (binding.compare_exchange_weak(previous, {previous.cc, kUnsetValue}, std::memory_order_relaxed)) {
+                    cleared = true;
+                    break;
+                }
+            }
+            return cleared;
         }
 
         float effectiveValue() const noexcept
@@ -714,9 +806,15 @@ private:
 
     void setNormalizedParam(Entry &entry, float norm01)
     {
-        entry.clearOverride();
+        const float clamped = std::clamp(norm01, 0.0f, 1.0f);
+        const bool hadOverride = entry.clearOverride();
+        const bool sameHost = std::abs(entry.parameter.getValue() - clamped) < 1e-6f;
+        if (hadOverride)
+            revision_.fetch_add(1, std::memory_order_relaxed);
         entry.parameter.beginChangeGesture();
-        entry.parameter.setValueNotifyingHost(std::clamp(norm01, 0.0f, 1.0f));
+        entry.parameter.setValueNotifyingHost(clamped);
+        if (hadOverride && sameHost)
+            entry.parameter.sendValueChangedMessageToListeners(clamped);
         entry.parameter.endChangeGesture();
     }
 

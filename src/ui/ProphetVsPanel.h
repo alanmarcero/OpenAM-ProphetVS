@@ -56,6 +56,7 @@ public:
     void setSnapshotOverride(const OpenAmProphetVsProcessor::UiSnapshot& snap);
     void setDeterministicRenderMode(bool deterministic) noexcept;
     void setQwertyEnabled(bool enabled) noexcept { qwertyEnabled_ = enabled; }
+    void setOverlayBlockingQwerty(bool blocked);
     void setScrollWheelEnabled(bool enabled) noexcept {
         scrollWheelEnabled_ = enabled;
         unisonStrip_.setScrollWheelEnabled(enabled);
@@ -259,6 +260,7 @@ private:
 
     uint64_t lastVisualHash_ = 0;
     int openMenuCount_ = 0;
+    bool overlayBlockingQwerty_ = false;
     bool isDestroying_ = false;
     mutable int paintCount_ = 0;
     std::unique_ptr<juce::FileChooser> fileChooser_;

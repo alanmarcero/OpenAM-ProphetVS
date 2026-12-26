@@ -548,8 +548,9 @@ inline std::string formatValue(const ParamSpec& s, int rawVal) {
             return kKbModes[std::clamp(v, 0, 2)];
         case ParamFormat::SplitNote: {
             static constexpr const char* kNotes[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
-            // The OS r1.2 LCD and the manual name MIDI 36 C1.
-            return std::string(kNotes[v % 12]) + std::to_string((v / 12) - 2);
+            // OS r1.2 $2B68 subtracts 36 and clamps negative offsets to 0, displaying C1 for MIDI 0..36.
+            const int rel = std::max(0, v - 36);
+            return std::string(kNotes[rel % 12]) + std::to_string((rel / 12) + 1);
         }
         case ParamFormat::ChorusMode:
             return kChorusModes[std::clamp(v, 0, 3)];

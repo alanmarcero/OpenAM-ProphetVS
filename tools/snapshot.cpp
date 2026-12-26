@@ -748,6 +748,7 @@ bool runUiVerificationSuite() {
         strip->applyAnalogModeMenuResult(400);
         if (!hasItem || panel.openMenuCountForTesting() != menusBefore + 1)
             return fail("ANALOG menu does not open Lock Param, CC Assignment and Value");
+        juce::PopupMenu::dismissAllActiveMenus();
         std::cout << "  [PASS] ANALOG menu opens Lock Param, CC Assignment and Value.\n";
     }
 
@@ -804,6 +805,189 @@ bool runUiVerificationSuite() {
         restored.pastePatchFromClipboard();
         if (std::abs(restored.getUiSnapshot().masterVol - 0.26f) >= 0.01f)
             return fail("pastePatchFromClipboard clobbered locked masterVol");
+
+        // Regression (SHOT-SUITE-a): SuiteToolbar A>B button width >= 42 px & Verdana text fit
+        {
+            suite::SuiteToolbar tb(suite::SuiteToolbar::Callbacks{});
+            tb.setBounds(0, 0, 1440, suite::SuiteToolbar::kBarHeight);
+            juce::Button* abCopyBtn = nullptr;
+            for (auto* ch : tb.getChildren()) {
+                if (auto* b = dynamic_cast<juce::Button*>(ch); b != nullptr && b->getButtonText() == "A>B")
+                    abCopyBtn = b;
+            }
+            const juce::Font verdana(juce::FontOptions("Verdana", 11.5f, juce::Font::bold));
+            if (abCopyBtn == nullptr || abCopyBtn->getWidth() < 42
+                || juce::GlyphArrangement::getStringWidth(verdana, "A>B") > static_cast<float>(abCopyBtn->getWidth() - 10))
+                return fail("SuiteToolbar A>B button too narrow for Verdana");
+        }
+
+        // Regression (ATC1-c11 & PVS-c9): formatted direct value entry & SplitPoint C1 clamp
+        {
+            if (!proc.midiCc().applyDirectValueText("splitPoint", "C#3")
+                || juce::roundToInt(proc.apvts().getRawParameterValue("splitPoint")->load()) != 61)
+                return fail("applyDirectValueText failed to parse SplitPoint 'C#3' -> 61");
+            if (!proc.midiCc().applyDirectValueText("splitPoint", "0")
+                || proc.apvts().getParameter("splitPoint")->getCurrentValueAsText() != "C1")
+                return fail("SplitPoint 0 did not format as 'C1'");
+            if (!proc.midiCc().applyDirectValueText("voicePan1", "0")
+                || juce::roundToInt(proc.apvts().getRawParameterValue("voicePan1")->load()) != 0
+                || proc.apvts().getParameter("voicePan1")->getCurrentValueAsText() != "C")
+                return fail("applyDirectValueText failed on bipolar Pan voicePan1 '0' -> 'C'");
+            if (!proc.midiCc().applyDirectValueText("voicePan1", "L25")
+                || juce::roundToInt(proc.apvts().getRawParameterValue("voicePan1")->load()) != -25)
+                return fail("applyDirectValueText failed on bipolar Pan voicePan1 'L25' -> -25");
+            if (!proc.midiCc().applyDirectValueText("joyX", "0")
+                || std::abs(proc.apvts().getRawParameterValue("joyX")->load()) > 1e-3f)
+                return fail("applyDirectValueText failed on bipolar joyX '0'");
+            if (!proc.midiCc().applyDirectValueText("masterVol", "50%")
+                || std::abs(proc.apvts().getRawParameterValue("masterVol")->load() - 0.50f) > 1e-2f)
+                return fail("applyDirectValueText failed on masterVol '50%'");
+
+            // Wave 2A: Real-OS JUCE 8 mouseUp (leftButtonModifier still set on release) + stray right-release ignored + off-keybed glissando
+            {
+                const juce::ModifierKeys leftMods(juce::ModifierKeys::leftButtonModifier);
+                const juce::ModifierKeys rightOnlyMods(juce::ModifierKeys::rightButtonModifier);
+                const auto kbPt = juce::Point<float>(panel.getKeybedRect().getX() + 18.0f,
+                                                     panel.getKeybedRect().getBottom() - 20.0f);
+                panel.mouseDown(makeSynthMouse(panel, kbPt, leftMods));
+                const auto held1 = proc.getUiSnapshot().heldNotes;
+                if (std::none_of(held1.begin(), held1.end(), [](bool h) { return h; }))
+                    return fail("Wave 2A: keybed mouseDown did not trigger note");
+                panel.mouseUp(makeSynthMouse(panel, kbPt, rightOnlyMods));
+                const auto heldMid = proc.getUiSnapshot().heldNotes;
+                if (std::none_of(heldMid.begin(), heldMid.end(), [](bool h) { return h; }))
+                    return fail("Wave 2A: stray right-button mouseUp prematurely released left-held key");
+                // Drag off keybed releases note immediately
+                panel.mouseDrag(makeSynthMouse(panel, { kbPt.x, panel.getKeybedRect().getY() - 20.0f }, leftMods));
+                const auto heldOff = proc.getUiSnapshot().heldNotes;
+                if (std::any_of(heldOff.begin(), heldOff.end(), [](bool h) { return h; }))
+                    return fail("Wave 2A: off-keybed glissando drag failed to release held key");
+                panel.mouseUp(makeSynthMouse(panel, kbPt, leftMods));
+
+                // Pitch wheel left-release with leftButtonModifier snaps back to 0.0
+                const auto pwC = panel.getPitchWheelRect().getCentre();
+                panel.mouseDown(makeSynthMouse(panel, pwC, leftMods));
+                panel.mouseDrag(makeSynthMouse(panel, { pwC.x, pwC.y - 30.0f }, leftMods));
+                if (std::abs(proc.getUiSnapshot().pitchWheel) < 0.1f)
+                    return fail("Wave 2A: pitch wheel drag did not bend");
+                panel.mouseUp(makeSynthMouse(panel, { pwC.x, pwC.y - 30.0f }, leftMods));
+                if (std::abs(proc.getUiSnapshot().pitchWheel) > 1e-4f)
+                    return fail("Wave 2A: JUCE 8 leftButtonModifier mouseUp did not center pitch wheel");
+            }
+
+            // Wave 2C: CC override reset when host parameter is ALREADY at default
+            {
+                proc.midiCc().resetParamToDefault("masterVol");
+                proc.midiCc().assignCc("masterVol", 11);
+                proc.midiCc().applyCc(11, 16); // Override masterVol while host param remains at default 0.92
+                if (!proc.midiCc().hasOverride("masterVol"))
+                    return fail("Wave 2C: CC 11 did not create override on masterVol");
+                proc.midiCc().resetParamToDefault("masterVol");
+                if (proc.midiCc().hasOverride("masterVol")
+                    || std::abs(proc.midiCc().valueFor("masterVol") - 0.92f) > 0.02f)
+                    return fail("Wave 2C: resetParamToDefault failed to clear CC override when host param was at default");
+
+                // Double-clicking Master Volume knob also clears CC override when host param is at default
+                proc.midiCc().applyCc(11, 12);
+                const auto mvC = panel.getMasterVolKnobRect().getCentre();
+                panel.mouseDoubleClick(makeSynthMouse(panel, mvC, juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
+                if (proc.midiCc().hasOverride("masterVol"))
+                    return fail("Wave 2C: double-click on Master Volume failed to clear CC override");
+                proc.midiCc().assignCc("masterVol", -1);
+            }
+
+            // Wave 2B & 2D: Overlay QWERTY/Cmd+Z guard + note release + ExtendedSettingsDialog Interface & HW ROM label height
+            {
+                panel.syncQwertyKeys([](int code) { return code == 'Z'; }, juce::ModifierKeys());
+                if (!panel.isQwertyNoteHeldForTesting(48))
+                    return fail("Wave 2B: QWERTY 'Z' did not trigger MIDI note 48");
+                editor->setBrowserOverlayVisible(true);
+                if (panel.isQwertyNoteHeldForTesting(48))
+                    return fail("Wave 2B: opening Patch Browser did not release held QWERTY note 48");
+                // Cmd+Z blocked while Patch Browser is visible, and Esc closes Patch Browser cleanly
+                if (editor->keyPressed(juce::KeyPress('z', juce::ModifierKeys::commandModifier, 0)))
+                    return fail("Wave 2B: Cmd+Z was not blocked while Patch Browser overlay was open");
+                if (!editor->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey)))
+                    return fail("Wave 2C: Esc did not close Patch Browser overlay");
+
+                editor->setSettingsOverlayVisible(true);
+                int maxRomLblH = 0;
+                std::function<void(juce::Component&)> scanLabels = [&](juce::Component& c) {
+                    if (auto* lbl = dynamic_cast<juce::Label*>(&c)) {
+                        if (lbl->getText().contains("Expected:") && lbl->getText().contains("SHA-256:"))
+                            maxRomLblH = std::max(maxRomLblH, lbl->getHeight());
+                    }
+                    if (auto* tabs = dynamic_cast<juce::TabbedComponent*>(&c)) {
+                        for (int ti = 0; ti < tabs->getNumTabs(); ++ti)
+                            if (auto* page = tabs->getTabContentComponent(ti))
+                                scanLabels(*page);
+                    }
+                    for (auto* ch : c.getChildren())
+                        scanLabels(*ch);
+                };
+                scanLabels(*editor);
+                editor->setSettingsOverlayVisible(false);
+                if (maxRomLblH < 180)
+                    return fail("Wave 2D: ExtendedSettingsDialog ROM status label height too short (" + std::to_string(maxRomLblH) + " < 180)");
+            }
+        }
+
+        // Regression (PVS-c8): ROM-mode state reload drains >15 NRPNs completely without workRam/LCD desync & preserves Cartridge mode
+        {
+            OpenAmProphetVsProcessor romProc;
+            romProc.setStorageRootForTesting(tempRoot);
+            romProc.autoDiscoverAndLoadRom();
+            romProc.prepareToPlay(48000.0, 256);
+            romProc.loadBundledBank(2, true); // Load Set 2 into Cartridge
+            romProc.uiSetCartridgeActive(true);
+            romProc.uiSelectProgram(3);
+            pumpAudio(romProc, 12);
+
+            // Edit 18 distinct NRPN parameters (> 128-byte $CAB0/$CAB2 UART ring capacity!)
+            const std::pair<pvsparams::ParamId, int> edits[] = {
+                { pvsparams::ParamId::OscAWave, 12 }, { pvsparams::ParamId::OscBWave, 45 },
+                { pvsparams::ParamId::OscCWave, 77 }, { pvsparams::ParamId::OscDWave, 91 },
+                { pvsparams::ParamId::FilterCutoff, 31 }, { pvsparams::ParamId::FilterRes, 72 },
+                { pvsparams::ParamId::FilterEnvAmt, 54 }, { pvsparams::ParamId::AmpRate1, 18 },
+                { pvsparams::ParamId::AmpRate2, 34 }, { pvsparams::ParamId::AmpRate3, 46 },
+                { pvsparams::ParamId::AmpRate4, 62 }, { pvsparams::ParamId::Lfo1Rate, 79 },
+                { pvsparams::ParamId::Lfo2Rate, 23 }, { pvsparams::ParamId::ChorusRate, 41 },
+                { pvsparams::ParamId::ChorusDepth, 67 }, { pvsparams::ParamId::MixX0, -32 },
+                { pvsparams::ParamId::MixY0, 29 }, { pvsparams::ParamId::ProgramVol, 84 }
+            };
+            for (const auto& [pid, val] : edits)
+                romProc.uiSetSynthParam(pid, val, true);
+            pumpAudio(romProc, 32);
+
+            juce::MemoryBlock cartEditedBlob;
+            romProc.getStateInformation(cartEditedBlob);
+
+            // Switch away to Internal mode Program 0 and scramble LCD onto Filter Cutoff screen
+            romProc.uiSetCartridgeActive(false);
+            romProc.uiSelectProgram(0);
+            pumpAudio(romProc, 12);
+            romProc.uiTapButton(pvs::ButtonId::FilterCutoff, 35);
+            romProc.uiSetSynthParam(pvsparams::ParamId::FilterCutoff, 88, true);
+            pumpAudio(romProc, 16);
+
+            // Reload saved Cartridge state with 18 edited NRPNs
+            romProc.setStateInformation(cartEditedBlob.getData(), static_cast<int>(cartEditedBlob.getSize()));
+            pumpAudio(romProc, 8);
+            const auto snapAfter = romProc.getUiSnapshot();
+            if (!snapAfter.ledCart || snapAfter.currentProgram != 3)
+                return fail("PVS-c8: setStateInformation failed to restore Cartridge mode / Program 3");
+            for (const auto& [pid, val] : edits) {
+                if (snapAfter.getParamValue(pid) != val)
+                    return fail(std::string("PVS-c8: restored param mismatch on ") + pvsparams::spec(pid).apvtsId);
+            }
+            if (snapAfter.romLoaded) {
+                const juce::String lcd0(snapAfter.lcdAscii0);
+                const juce::String lcd1(snapAfter.lcdAscii1);
+                if (lcd0.contains("88") || lcd1.contains("88"))
+                    return fail("PVS-c8: OS r1.2 LCD kept stale FilterCutoff=88 text after state reload ("
+                                + lcd0.toStdString() + " / " + lcd1.toStdString() + ")");
+            }
+        }
 
         // Open real PopupMenu and immediately destroy editor to prove safe teardown.
         panel.openParamContextMenuForTesting("filterCutoff", deck.getControlRect(pvsparams::ParamId::FilterCutoff));
@@ -1060,6 +1244,7 @@ int main(int argc, char** argv) {
     bool noRom = false;
     bool expanded = false;
     bool filterMode = false;
+    bool settingsHw = false;
     bool testUi = false;
     float scale = 1.0f;
     juce::String outPath;
@@ -1070,6 +1255,7 @@ int main(int argc, char** argv) {
         if (arg == "--norom") { noRom = true; continue; }
         if (arg == "--expanded") { expanded = true; continue; }
         if (arg == "--filter") { filterMode = true; continue; }
+        if (arg == "--settings-hw") { settingsHw = true; continue; }
         if (arg == "--test-ui" || arg == "--verify-ui") { testUi = true; continue; }
         if (arg == "--scale" && i + 1 < argc) { scale = std::stof(argv[++i]); continue; }
         if (arg == "--out" && i + 1 < argc) { outPath = argv[++i]; continue; }
@@ -1108,6 +1294,19 @@ int main(int argc, char** argv) {
 
     if (demoMode)
         editor->panel().setSnapshotOverride(makeDemoSnapshot(proc, filterMode));
+    if (settingsHw) {
+        editor->setSettingsOverlayVisible(true);
+        std::function<void(juce::Component&)> selectHwTab = [&](juce::Component& c) {
+            if (auto* tabs = dynamic_cast<juce::TabbedComponent*>(&c)) {
+                for (int ti = 0; ti < tabs->getNumTabs(); ++ti)
+                    if (tabs->getTabNames()[ti].containsIgnoreCase("Interface"))
+                        tabs->setCurrentTabIndex(ti, false);
+            }
+            for (auto* ch : c.getChildren())
+                selectHwTab(*ch);
+        };
+        selectHwTab(*editor);
+    }
 
     juce::Image img(juce::Image::ARGB, outW, outH, true);
     {

@@ -142,8 +142,13 @@ void testSplitPointKey() {
     const auto& s = spec(ParamId::SplitPoint);
     std::array<uint8_t, kEditBufferBytes> ram{};
     ram[s.workRamOffset] = 61; // VS Factory Set 1 split programs
-    CHECK(readParamFromWorkRam(s, ram.data()) == 61 && formatValue(s, 61) == "C#3" && formatValue(s, 96) == "C6",
-          "Split Point reads $C03C and names keys as the LCD does (MIDI 36 = C1)");
+    CHECK(readParamFromWorkRam(s, ram.data()) == 61
+          && formatValue(s, 0) == "C1"
+          && formatValue(s, 35) == "C1"
+          && formatValue(s, 36) == "C1"
+          && formatValue(s, 61) == "C#3"
+          && formatValue(s, 96) == "C6",
+          "Split Point reads $C03C and clamps MIDI 0..36 to C1 as OS r1.2 $2B68 does");
 }
 
 void testLinkProgramNrpnNeedsSplitOrDouble() {

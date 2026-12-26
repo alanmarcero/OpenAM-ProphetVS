@@ -237,7 +237,9 @@ public:
         repaint();
     }
 
-    void mouseUp(const juce::MouseEvent&) override {
+    void mouseUp(const juce::MouseEvent& e) override {
+        if (e.mods.isRightButtonDown() && !e.mods.isLeftButtonDown())
+            return;
         endDiamondGesture();
         dragPoint_ = -1;
     }
@@ -359,11 +361,23 @@ OpenAmProphetVsEditor::OpenAmProphetVsEditor(OpenAmProphetVsProcessor& proc)
 OpenAmProphetVsEditor::~OpenAmProphetVsEditor() {
     juce::PopupMenu::dismissAllActiveMenus();
     fileChooser_.reset();
+    stopBrowserAudition();
+    panel_.releaseAllPerformanceInputs();
+}
+
+void OpenAmProphetVsEditor::stopBrowserAudition() {
+    ++auditionGen_;
     if (auditionActive_) {
         auditionActive_ = false;
         proc_.uiNoteOff(60);
     }
-    panel_.releaseAllPerformanceInputs();
+}
+
+void OpenAmProphetVsEditor::updateOverlayQwertyBlock() {
+    const bool overlayOpen = (patchBrowser_ != nullptr && patchBrowser_->isVisible())
+        || (settingsDialog_ != nullptr && settingsDialog_->isVisible())
+        || (vectorEditor_ != nullptr && vectorEditor_->isVisible());
+    panel_.setOverlayBlockingQwerty(overlayOpen);
 }
 
 int OpenAmProphetVsEditor::computeFittedWidth(int targetLogicalH) const noexcept {
@@ -468,12 +482,32 @@ void OpenAmProphetVsEditor::focusLost(FocusChangeType) {
 
 bool OpenAmProphetVsEditor::keyPressed(const juce::KeyPress& key) {
     if (key.isKeyCode(juce::KeyPress::escapeKey)) {
-        if (patchBrowser_ != nullptr && patchBrowser_->isVisible()) { patchBrowser_->setVisible(false); return true; }
-        if (settingsDialog_ != nullptr && settingsDialog_->isVisible()) { settingsDialog_->setVisible(false); return true; }
-        if (vectorEditor_ != nullptr && vectorEditor_->isVisible()) { vectorEditor_->setVisible(false); return true; }
+        if (patchBrowser_ != nullptr && patchBrowser_->isVisible()) {
+            stopBrowserAudition();
+            patchBrowser_->setVisible(false);
+            updateOverlayQwertyBlock();
+            return true;
+        }
+        if (settingsDialog_ != nullptr && settingsDialog_->isVisible()) {
+            settingsDialog_->setVisible(false);
+            updateOverlayQwertyBlock();
+            return true;
+        }
+        if (vectorEditor_ != nullptr && vectorEditor_->isVisible()) {
+            vectorEditor_->setVisible(false);
+            updateOverlayQwertyBlock();
+            return true;
+        }
+        stopBrowserAudition();
         panel_.releaseAllPerformanceInputs();
         proc_.uiPanicAllNotesOff();
         return true;
+    }
+    if (dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr
+        || juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0
+        || (patchBrowser_ != nullptr && patchBrowser_->isVisible())
+        || (settingsDialog_ != nullptr && settingsDialog_->isVisible())) {
+        return false;
     }
     if (key.getModifiers().isCommandDown() && (key.getKeyCode() == 'Z' || key.getKeyCode() == 'z')) {
         if (key.getModifiers().isShiftDown()) {
@@ -532,10 +566,14 @@ void OpenAmProphetVsEditor::filesDropped(const juce::StringArray& files, int, in
 }
 
 void OpenAmProphetVsEditor::toggleVectorEditorOverlay() {
+    stopBrowserAudition();
     if (patchBrowser_ != nullptr) patchBrowser_->setVisible(false);
     if (settingsDialog_ != nullptr) settingsDialog_->setVisible(false);
     if (vectorEditor_ == nullptr) {
-        vectorEditor_ = std::make_unique<VectorWaveEditorOverlay>(proc_, panel_, [this]() { resized(); });
+        vectorEditor_ = std::make_unique<VectorWaveEditorOverlay>(proc_, panel_, [this]() {
+            updateOverlayQwertyBlock();
+            resized();
+        });
         vectorEditor_->setScrollWheelEnabled(proc_.getExtendedSettings().scrollWheelEnabled);
         addChildComponent(*vectorEditor_);
     }
@@ -543,25 +581,31 @@ void OpenAmProphetVsEditor::toggleVectorEditorOverlay() {
     vectorEditor_->setVisible(show);
     if (show)
         vectorEditor_->toFront(true);
+    updateOverlayQwertyBlock();
     resized();
 }
 
 void OpenAmProphetVsEditor::setBrowserOverlayVisible(bool visible) {
     if (visible) {
-        openPatchBrowserOverlay();
+        if (patchBrowser_ == nullptr || !patchBrowser_->isVisible())
+            openPatchBrowserOverlay();
         return;
     }
+    stopBrowserAudition();
     if (patchBrowser_ != nullptr)
         patchBrowser_->setVisible(false);
+    updateOverlayQwertyBlock();
 }
 
 void OpenAmProphetVsEditor::setSettingsOverlayVisible(bool visible) {
     if (visible) {
-        openExtendedSettingsOverlay();
+        if (settingsDialog_ == nullptr || !settingsDialog_->isVisible())
+            openExtendedSettingsOverlay();
         return;
     }
     if (settingsDialog_ != nullptr)
         settingsDialog_->setVisible(false);
+    updateOverlayQwertyBlock();
 }
 
 void OpenAmProphetVsEditor::openPatchBrowserOverlay() {
@@ -586,6 +630,7 @@ void OpenAmProphetVsEditor::openPatchBrowserOverlay() {
                 safe->proc_.uiNoteOff(60);
             });
         };
+        cb.onStopAudition = [this]() { stopBrowserAudition(); };
         cb.onSavePatch = [this](const juce::String& name, const juce::String& bankId) {
             proc_.saveCurrentPatchToUserBank(name, bankId);
             if (patchBrowser_ != nullptr) patchBrowser_->reload();
@@ -643,12 +688,14 @@ void OpenAmProphetVsEditor::openPatchBrowserOverlay() {
         cb.onDuplicateUserBank = [this](const juce::String& id) { proc_.duplicateUserPatchBank(id); if (patchBrowser_ != nullptr) patchBrowser_->reload(); };
         cb.onDeleteUserBank = [this](const juce::String& id) { proc_.deleteUserPatchBank(id); if (patchBrowser_ != nullptr) patchBrowser_->reload(); };
         cb.onRescan = [this]() { proc_.rebuildPatchManagerBanks(); };
-        cb.onClose = [this]() { resized(); };
+        cb.onClose = [this]() { stopBrowserAudition(); updateOverlayQwertyBlock(); resized(); };
         patchBrowser_ = std::make_unique<suite::PatchBrowserComponent>(proc_.patchManager(), std::move(cb));
         patchBrowser_->setTheme(buildProphetOverlayTheme());
         addChildComponent(*patchBrowser_);
     }
     const bool show = !patchBrowser_->isVisible();
+    if (!show)
+        stopBrowserAudition();
     if (show) {
         proc_.rebuildPatchManagerBanks();
         patchBrowser_->reload();
@@ -656,10 +703,12 @@ void OpenAmProphetVsEditor::openPatchBrowserOverlay() {
     patchBrowser_->setVisible(show);
     if (show)
         patchBrowser_->toFront(true);
+    updateOverlayQwertyBlock();
     resized();
 }
 
 void OpenAmProphetVsEditor::openExtendedSettingsOverlay() {
+    stopBrowserAudition();
     if (patchBrowser_ != nullptr) patchBrowser_->setVisible(false);
     if (vectorEditor_ != nullptr) vectorEditor_->setVisible(false);
     if (settingsDialog_ == nullptr) {
@@ -671,7 +720,7 @@ void OpenAmProphetVsEditor::openExtendedSettingsOverlay() {
         cb.onSaveCcProfile = [this](const juce::File& f) { proc_.midiCc().saveProfile(f); };
         cb.onLoadCcProfile = [this](const juce::File& f) { proc_.midiCc().loadProfile(f); };
         cb.onSaveDefaults = [this]() { proc_.getExtendedSettings().saveDefaults("OpenAM-ProphetVS"); };
-        cb.onClose = [this]() { resized(); };
+        cb.onClose = [this]() { updateOverlayQwertyBlock(); resized(); };
         auto hwInfo = proc_.buildHardwareRomInfo();
         hwInfo.onBrowseRom = [this]() {
             fileChooser_ = std::make_unique<juce::FileChooser>(
@@ -742,5 +791,6 @@ void OpenAmProphetVsEditor::openExtendedSettingsOverlay() {
     settingsDialog_->setVisible(show);
     if (show)
         settingsDialog_->toFront(true);
+    updateOverlayQwertyBlock();
     resized();
 }

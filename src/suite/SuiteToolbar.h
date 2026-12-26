@@ -348,7 +348,7 @@ public:
         r.removeFromLeft(1);
         abBBtn_.setBounds(r.removeFromLeft(22));
         r.removeFromLeft(2);
-        abCopyBtn_.setBounds(r.removeFromLeft(34));
+        abCopyBtn_.setBounds(r.removeFromLeft(42));
         r.removeFromLeft(gap * 2);
 
         // Right-aligned utilities
@@ -428,21 +428,45 @@ private:
         zoomBox_.setColour(juce::ComboBox::outlineColourId, theme_.border);
     }
 
+    template <typename Control>
+    class NoMenuClick final : public Control
+    {
+    public:
+        using Control::Control;
+        void mouseDown(const juce::MouseEvent &e) override
+        {
+            menuGesture_ = isMenuClick(e);
+            if (!menuGesture_) Control::mouseDown(e);
+        }
+        void mouseDrag(const juce::MouseEvent &e) override { if (!menuGesture_ && !isMenuClick(e)) Control::mouseDrag(e); }
+        void mouseUp(const juce::MouseEvent &e) override
+        {
+            const bool ignore = menuGesture_ || isMenuClick(e);
+            menuGesture_ = false;
+            if (!ignore) Control::mouseUp(e);
+        }
+        void mouseDoubleClick(const juce::MouseEvent &e) override { if (!menuGesture_ && !isMenuClick(e)) Control::mouseDoubleClick(e); }
+    private:
+        static bool isMenuClick(const juce::MouseEvent &e) noexcept { return e.mods.isPopupMenu() || e.mods.isAltDown(); }
+        bool menuGesture_ = false;
+    };
+    using ToolbarButton = NoMenuClick<juce::TextButton>;
+
     Callbacks cb_;
     ToolbarTheme theme_;
     bool showMidiDrag_ = true;
     bool showPostFx_ = true;
     bool showKbToggle_ = true;
 
-    juce::TextButton prevBtn_{"<"}, patchBtn_{"Init  v"}, nextBtn_{">"};
-    juce::TextButton undoBtn_{"<-"}, redoBtn_{"->"};
-    juce::TextButton abABtn_{"A"}, abBBtn_{"B"}, abCopyBtn_{"A>B"};
-    juce::TextButton panicBtn_{"PANIC"};
-    juce::Slider volSlider_;
-    juce::TextButton limBtn_{"SOFT"}, lockVolBtn_{"LCK"};
+    ToolbarButton prevBtn_{"<"}, patchBtn_{"Init  v"}, nextBtn_{">"};
+    ToolbarButton undoBtn_{"<-"}, redoBtn_{"->"};
+    ToolbarButton abABtn_{"A"}, abBBtn_{"B"}, abCopyBtn_{"A>B"};
+    ToolbarButton panicBtn_{"PANIC"};
+    NoMenuClick<juce::Slider> volSlider_;
+    ToolbarButton limBtn_{"SOFT"}, lockVolBtn_{"LCK"};
     WavDragButton wavBtn_{"WAV"};
     MidiDragButton midBtn_{"MID"};
-    juce::TextButton fxBtn_{"FX"}, kbBtn_{"KB"}, settingsBtn_{"Setup"};
+    ToolbarButton fxBtn_{"FX"}, kbBtn_{"KB"}, settingsBtn_{"Setup"};
     juce::ComboBox zoomBox_;
 
     juce::Rectangle<int> meterBounds_;

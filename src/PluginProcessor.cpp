@@ -57,7 +57,7 @@ void drainMidiRxAndStep(pvs::ProphetVsBoard& board, int settleCycles) {
     if (!board.romLoaded())
         return;
     int guard = 0;
-    while (board.pendingMidiRxCount() > 0 && guard < 40000) {
+    while (!board.midiInIdle() && guard < 120000) {
         board.stepCycles(4096);
         ++guard;
     }
@@ -333,9 +333,15 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenAmProphetVsProcessor::cr
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
 
     auto pctFmt = [](float v, int) { return juce::String(juce::roundToInt(v * 100.0f)) + "%"; };
+    auto pctParse = [](const juce::String& s) {
+        return s.trim().trimCharactersAtEnd("%").trim().getFloatValue() * 0.01f;
+    };
     auto biPctFmt = [](float v, int) {
         const int p = juce::roundToInt(v * 100.0f);
         return (p > 0 ? "+" : "") + juce::String(p) + "%";
+    };
+    auto biPctParse = [](const juce::String& s) {
+        return s.trim().trimCharactersAtEnd("%").trim().getFloatValue() * 0.01f;
     };
 
     // Performance & Output group preserves all 7 original v1 parameter IDs.
@@ -343,27 +349,27 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenAmProphetVsProcessor::cr
     perfGroup->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID("joyX", 1), "Vector Joystick X (A-C)",
         juce::NormalisableRange<float>(-1.0f, 1.0f, 0.001f), 0.0f,
-        juce::AudioParameterFloatAttributes().withStringFromValueFunction(biPctFmt)));
+        juce::AudioParameterFloatAttributes().withStringFromValueFunction(biPctFmt).withValueFromStringFunction(biPctParse)));
     perfGroup->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID("joyY", 1), "Vector Joystick Y (B-D)",
         juce::NormalisableRange<float>(-1.0f, 1.0f, 0.001f), 0.0f,
-        juce::AudioParameterFloatAttributes().withStringFromValueFunction(biPctFmt)));
+        juce::AudioParameterFloatAttributes().withStringFromValueFunction(biPctFmt).withValueFromStringFunction(biPctParse)));
     perfGroup->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID("modWheel", 1), "Mod Wheel",
         juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.0f,
-        juce::AudioParameterFloatAttributes().withStringFromValueFunction(pctFmt)));
+        juce::AudioParameterFloatAttributes().withStringFromValueFunction(pctFmt).withValueFromStringFunction(pctParse)));
     perfGroup->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID("dataSlider", 1), "Data Entry Slider",
         juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.5f,
-        juce::AudioParameterFloatAttributes().withStringFromValueFunction(pctFmt)));
+        juce::AudioParameterFloatAttributes().withStringFromValueFunction(pctFmt).withValueFromStringFunction(pctParse)));
     perfGroup->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID("masterVol", 1), "Master Volume",
         juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.92f,
-        juce::AudioParameterFloatAttributes().withStringFromValueFunction(pctFmt)));
+        juce::AudioParameterFloatAttributes().withStringFromValueFunction(pctFmt).withValueFromStringFunction(pctParse)));
     perfGroup->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID("stereoBal", 1), "Stereo Balance",
         juce::NormalisableRange<float>(-1.0f, 1.0f, 0.001f), 0.0f,
-        juce::AudioParameterFloatAttributes().withStringFromValueFunction(biPctFmt)));
+        juce::AudioParameterFloatAttributes().withStringFromValueFunction(biPctFmt).withValueFromStringFunction(biPctParse)));
     perfGroup->addChild(std::make_unique<juce::AudioParameterBool>(
         juce::ParameterID("authenticDac", 1), "Authentic 12-bit 31.25kHz DAC", true));
     layout.add(std::move(perfGroup));
@@ -374,9 +380,21 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenAmProphetVsProcessor::cr
         const auto pid = s.id;
         synthGroup->addChild(std::make_unique<juce::AudioParameterInt>(
             juce::ParameterID(s.apvtsId, 1), s.fullName, s.minVal, s.maxVal, s.defaultVal,
-            juce::AudioParameterIntAttributes().withStringFromValueFunction([pid](int v, int) {
-                return juce::String(pvsparams::formatValue(pvsparams::spec(pid), v));
-            })));
+            juce::AudioParameterIntAttributes()
+                .withStringFromValueFunction([pid](int v, int) {
+                    return juce::String(pvsparams::formatValue(pvsparams::spec(pid), v));
+                })
+                .withValueFromStringFunction([pid](const juce::String& txt) {
+                    const auto& sp = pvsparams::spec(pid);
+                    const auto t = txt.trim();
+                    for (int v = sp.minVal; v <= sp.maxVal; ++v) {
+                        if (juce::String(pvsparams::formatValue(sp, v)).equalsIgnoreCase(t))
+                            return v;
+                    }
+                    if (sp.fmt == pvsparams::ParamFormat::ArpOneBased)
+                        return pvsparams::clampParam(sp, t.getIntValue() - 1);
+                    return pvsparams::clampParam(sp, t.getIntValue());
+                })));
     }
     layout.add(std::move(synthGroup));
     layout.add(suite::createAnalogUnisonParamGroup());
@@ -1936,8 +1954,15 @@ void OpenAmProphetVsProcessor::applyPatchStateTree(const juce::ValueTree& tree) 
     board_.setStereoBalance(stereoBal_);
     engine_.setAuthenticDacMode(authenticDac_);
     const bool cart = static_cast<bool>(tree.getProperty("inCartridgeMode", false));
-    if (!board_.romLoaded())
+    if (board_.romLoaded()) {
+        sendBootEnableMidiParamsLocked();
+        if (cart != board_.ledCart()) {
+            board_.tapButton(pvs::ButtonId::CartInt, 35);
+            drainMidiRxAndStep(board_, 400000);
+        }
+    } else {
         board_.setCartModeNoRom(cart);
+    }
     const int prog = std::clamp(static_cast<int>(tree.getProperty("program", 0)), 0, 99);
     selectProgramAndRestoreEditBuffer(board_, prog, tree.getProperty("editBuf"));
     currentProgramAtomic_.store(prog, std::memory_order_relaxed);
@@ -2071,8 +2096,15 @@ void OpenAmProphetVsProcessor::setStateInformation(const void* data, int sizeInB
         engine_.setAuthenticDacMode(authenticDac_);
 
         const bool cartMode = static_cast<bool>(root.getProperty("inCartridgeMode", false));
-        if (!board_.romLoaded())
+        if (board_.romLoaded()) {
+            sendBootEnableMidiParamsLocked();
+            if (cartMode != board_.ledCart()) {
+                board_.tapButton(pvs::ButtonId::CartInt, 35);
+                drainMidiRxAndStep(board_, 400000);
+            }
+        } else {
             board_.setCartModeNoRom(cartMode);
+        }
         const int prog = std::clamp(static_cast<int>(root.getProperty("program", 0)), 0, 99);
         selectProgramAndRestoreEditBuffer(board_, prog, root.getProperty("editBuf"));
         currentProgramAtomic_.store(prog, std::memory_order_relaxed);
