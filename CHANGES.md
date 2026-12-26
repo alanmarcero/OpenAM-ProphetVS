@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.8
+- Paced state-reload NRPN bursts against the emulated UART ring buffer so restoring >15 edited parameters updates the OS r1.2 LCD cleanly, and clamped Split Point keys `0..36` to `C1`.
+- Aligned screenshot LCD text with the active default program, fixed Extended Settings ROM status layout, and widened the `A>B` toolbar button.
+- Direct value entry parses formatted parameter values, popup menus anchor to their target controls, and resetting to default clears active MIDI CC overrides.
+
 ## 2.0.7
 
 - Hovering over any panel switch, performance control, utility button, unison control or editor-deck parameter shows its name. Before, none of the 221 controls showed hover text.
