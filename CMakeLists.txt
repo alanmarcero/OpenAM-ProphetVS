@@ -36,6 +36,9 @@ set_target_properties(pvs_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 if(MSVC)
     target_include_directories(pvs_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_options(pvs_core PRIVATE /O2 /W3)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        target_compile_options(pvs_core PRIVATE /clang:-O3)
+    endif()
 else()
     # Use -iquote so root VERSION file never shadows libc++ <version> on case-insensitive APFS.
     target_compile_options(pvs_core PUBLIC -iquote "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -187,6 +190,12 @@ if(PVS_BUILD_PLUGIN)
             $<$<PLATFORM_ID:Linux>:atomic>
         PUBLIC
             juce::juce_recommended_config_flags)
+    if(MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        target_compile_options(OpenAMProphetVS PUBLIC /O2 /clang:-O3)
+        add_library(openampvs_clang_o3 INTERFACE)
+        target_compile_options(openampvs_clang_o3 INTERFACE /O2 /clang:-O3)
+        target_link_libraries(OpenAMProphetVS PUBLIC openampvs_clang_o3)
+    endif()
 
     openam_configure_audio_drivers(OpenAMProphetVS)
     openam_attach_low_latency_standalone(OpenAMProphetVS "${CMAKE_CURRENT_SOURCE_DIR}/src/suite/LowLatencyStandaloneApp.cpp")

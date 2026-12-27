@@ -330,8 +330,8 @@ private:
     static constexpr int kAuxAdcSyncCycles = 48000;      // 6 ms @ 8 MHz (~6 IRQ1 ticks to latch ADC)
     static constexpr int kAuxNrpnSyncCycles = 160000;
     static constexpr int kAuxProgramSyncCycles = 480000;
-    std::array<float, kAuxScratchSamples> auxL_{};
-    std::array<float, kAuxScratchSamples> auxR_{};
+    std::array<std::vector<float>, kBoardCount> auxBufL_{};
+    std::array<std::vector<float>, kBoardCount> auxBufR_{};
     std::array<bool, kBoardCount> auxAudioActive_{};
     std::array<int, kBoardCount> auxMinActiveSamples_{};
     std::array<int, kBoardCount> auxSilentSamples_{};
@@ -437,8 +437,14 @@ private:
     std::array<std::array<uint8_t, 128>, 16> sentNotePlus1_{};
     void releaseTrackedMidiNotesLocked(int channelFilter);
 
+    struct ProgramNameCache {
+        char names[100][12]{};
+    };
+
     suite::SpscRing<UiCmd, 512> uiCmdFifo_;
     mutable suite::TripleBuffer<UiSnapshot> snapshotBuf_;
+    mutable suite::TripleBuffer<ProgramNameCache> programNamesBuf_;
+    uint64_t lastProgramNamesHash_ = 0;
     suite::LastSessionState lastSession_{ *this, "OpenAM-ProphetVS" };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OpenAmProphetVsProcessor)

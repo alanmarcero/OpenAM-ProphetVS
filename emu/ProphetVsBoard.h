@@ -128,6 +128,8 @@ public:
     static constexpr size_t kCartRamSize   = 16384;
 
     ProphetVsBoard();
+    ProphetVsBoard(const ProphetVsBoard&) = delete;
+    ProphetVsBoard& operator=(const ProphetVsBoard&) = delete;
 
     // ROM loading (never bundled; user supplies v1.2 High/Low EPROMs or interleaved 64KB image)
     bool loadRomSplit(const uint8_t* msb32k, size_t msbLen, const uint8_t* lsb32k, size_t lsbLen);

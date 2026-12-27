@@ -51,6 +51,7 @@ uint8_t clampU(int v, int lo, int hi) {
 } // namespace
 
 ProphetVsBoard::ProphetVsBoard() : cpu_(this) {
+    cpu_.setFastMemory(rom_.data(), nvram_.data(), workRam_.data(), cartRam_.data());
     initVirtualCartridge();
     populateCuratedVectorBank();
     // Seed cartRam_ and live workRam_ so no-ROM mode never shows blank "AAAAAAAA" names.

@@ -95,8 +95,13 @@ jobs:
         shell: bash
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
 
-      - name: Configure (Windows / Linux)
-        if: runner.os != 'macOS'
+      - name: Configure (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: cmake -B build -T ClangCL -DCMAKE_BUILD_TYPE=Release
+
+      - name: Configure (Linux)
+        if: runner.os == 'Linux'
         shell: bash
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release
 
@@ -146,6 +151,8 @@ jobs:
           $o = "OpenAM-ProphetVS-v$v-Windows"
           New-Item -ItemType Directory -Force $o | Out-Null
           Copy-Item -Recurse "$a/VST3/OpenAM-ProphetVS.vst3" $o/
+          $vst3Bin = Get-ChildItem "$o/OpenAM-ProphetVS.vst3/Contents/x86_64-win/*.vst3" -File -ErrorAction SilentlyContinue | Where-Object { $_.Length -gt 0 } | Select-Object -First 1
+          if (-not $vst3Bin) { throw "Missing or empty packaged Windows VST3 binary in $o/OpenAM-ProphetVS.vst3/Contents/x86_64-win" }
           if (Test-Path "$a/CLAP/OpenAM-ProphetVS.clap") { Copy-Item -Recurse "$a/CLAP/OpenAM-ProphetVS.clap" $o/ }
           Copy-Item "$a/Standalone/OpenAM-ProphetVS.exe" $o/
           Copy-Item README.md, LICENSE, fonts/OFL-*.txt $o/

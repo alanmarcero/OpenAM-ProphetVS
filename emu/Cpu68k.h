@@ -1,6 +1,17 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
+
+#if defined(_MSC_VER) && !defined(__clang__)
+#define PVS_BSWAP16(x) _byteswap_ushort(x)
+#define PVS_BSWAP32(x) _byteswap_ulong(x)
+#endif
+#if !defined(_MSC_VER) || defined(__clang__)
+#define PVS_BSWAP16(x) __builtin_bswap16(x)
+#define PVS_BSWAP32(x) __builtin_bswap32(x)
+#endif
 
 namespace pvs {
 
@@ -29,6 +40,15 @@ public:
     explicit Cpu68k(Bus68k* bus = nullptr) : bus_(bus) {}
 
     void setBus(Bus68k* bus) { bus_ = bus; }
+    void setFastMemory(const uint8_t* rom64k,
+                       uint8_t* nvram16k,
+                       uint8_t* workRam4k,
+                       const uint8_t* cartRam16k = nullptr) noexcept {
+        fastRom_ = rom64k;
+        fastNvram_ = nvram16k;
+        fastWorkRam_ = workRam4k;
+        fastCartRam_ = cartRam16k;
+    }
     void reset();
 
     // Execute one instruction and return elapsed MC68000 clock cycles.
@@ -71,27 +91,176 @@ private:
     };
 
     Bus68k* bus_ = nullptr;
+    const uint8_t* fastRom_ = nullptr;
+    uint8_t* fastNvram_ = nullptr;
+    uint8_t* fastWorkRam_ = nullptr;
+    const uint8_t* fastCartRam_ = nullptr;
     uint8_t irqLevel_ = 0;
     bool nmiLatched_ = false;
     int cycles_ = 0;
 
-    // Memory helpers (24-bit masked, big-endian)
-    inline uint8_t  memRead8(uint32_t addr)  { return bus_->read8(addr & 0x00FFFFFFu); }
-    inline uint16_t memRead16(uint32_t addr) { return bus_->read16(addr & 0x00FFFFFFu); }
+    // Memory helpers (24-bit masked, big-endian; bypasses virtual bus for flat ROM/RAM regions)
+    inline uint8_t memRead8(uint32_t addr) {
+        const uint32_t a = addr & 0x00FFFFFFu;
+        if (fastRom_ != nullptr) {
+            if (a < 0x010000u)
+                return fastRom_[a];
+            const uint32_t wrOff = a - 0xFFC000u;
+            if (wrOff < 0x1000u)
+                return fastWorkRam_[wrOff];
+            const uint32_t nvOff = a - 0xFF8000u;
+            if (nvOff < 0x4000u)
+                return fastNvram_[nvOff];
+            const uint32_t cartOff = a - 0x010000u;
+            if (fastCartRam_ != nullptr && cartOff < 0x4000u)
+                return fastCartRam_[cartOff];
+        }
+        return bus_->read8(a);
+    }
+    inline uint16_t memRead16(uint32_t addr) {
+        const uint32_t a = addr & 0x00FFFFFFu;
+        if (fastRom_ != nullptr) {
+            if (a <= 0x010000u - 2u) {
+                uint16_t raw = 0;
+                std::memcpy(&raw, fastRom_ + a, sizeof(raw));
+                return PVS_BSWAP16(raw);
+            }
+            const uint32_t wrOff = a - 0xFFC000u;
+            if (wrOff <= 0x1000u - 2u) {
+                uint16_t raw = 0;
+                std::memcpy(&raw, fastWorkRam_ + wrOff, sizeof(raw));
+                return PVS_BSWAP16(raw);
+            }
+            const uint32_t nvOff = a - 0xFF8000u;
+            if (nvOff <= 0x4000u - 2u) {
+                uint16_t raw = 0;
+                std::memcpy(&raw, fastNvram_ + nvOff, sizeof(raw));
+                return PVS_BSWAP16(raw);
+            }
+            const uint32_t cartOff = a - 0x010000u;
+            if (fastCartRam_ != nullptr && cartOff <= 0x4000u - 2u) {
+                uint16_t raw = 0;
+                std::memcpy(&raw, fastCartRam_ + cartOff, sizeof(raw));
+                return PVS_BSWAP16(raw);
+            }
+        }
+        return bus_->read16(a);
+    }
     inline uint32_t memRead32(uint32_t addr) {
-        uint32_t hi = memRead16(addr);
-        uint32_t lo = memRead16(addr + 2);
+        const uint32_t a = addr & 0x00FFFFFFu;
+        if (fastRom_ != nullptr) {
+            if (a <= 0x010000u - 4u) {
+                uint32_t raw = 0;
+                std::memcpy(&raw, fastRom_ + a, sizeof(raw));
+                return PVS_BSWAP32(raw);
+            }
+            const uint32_t wrOff = a - 0xFFC000u;
+            if (wrOff <= 0x1000u - 4u) {
+                uint32_t raw = 0;
+                std::memcpy(&raw, fastWorkRam_ + wrOff, sizeof(raw));
+                return PVS_BSWAP32(raw);
+            }
+            const uint32_t nvOff = a - 0xFF8000u;
+            if (nvOff <= 0x4000u - 4u) {
+                uint32_t raw = 0;
+                std::memcpy(&raw, fastNvram_ + nvOff, sizeof(raw));
+                return PVS_BSWAP32(raw);
+            }
+            const uint32_t cartOff = a - 0x010000u;
+            if (fastCartRam_ != nullptr && cartOff <= 0x4000u - 4u) {
+                uint32_t raw = 0;
+                std::memcpy(&raw, fastCartRam_ + cartOff, sizeof(raw));
+                return PVS_BSWAP32(raw);
+            }
+        }
+        const uint32_t hi = memRead16(addr);
+        const uint32_t lo = memRead16(addr + 2);
         return (hi << 16) | lo;
     }
-    inline void memWrite8(uint32_t addr, uint8_t v)   { bus_->write8(addr & 0x00FFFFFFu, v); }
-    inline void memWrite16(uint32_t addr, uint16_t v) { bus_->write16(addr & 0x00FFFFFFu, v); }
+    inline void memWrite8(uint32_t addr, uint8_t v) {
+        const uint32_t a = addr & 0x00FFFFFFu;
+        if (fastWorkRam_ != nullptr) {
+            const uint32_t wrOff = a - 0xFFC000u;
+            if (wrOff < 0x1000u) {
+                fastWorkRam_[wrOff] = v;
+                return;
+            }
+            const uint32_t nvOff = a - 0xFF8000u;
+            if (nvOff < 0x4000u) {
+                fastNvram_[nvOff] = v;
+                return;
+            }
+            if (a < 0x010000u)
+                return;
+        }
+        bus_->write8(a, v);
+    }
+    inline void memWrite16(uint32_t addr, uint16_t v) {
+        const uint32_t a = addr & 0x00FFFFFFu;
+        if (fastWorkRam_ != nullptr) {
+            const uint32_t wrOff = a - 0xFFC000u;
+            if (wrOff <= 0x1000u - 2u) {
+                const uint16_t be = PVS_BSWAP16(v);
+                std::memcpy(fastWorkRam_ + wrOff, &be, sizeof(be));
+                return;
+            }
+            const uint32_t nvOff = a - 0xFF8000u;
+            if (nvOff <= 0x4000u - 2u) {
+                const uint16_t be = PVS_BSWAP16(v);
+                std::memcpy(fastNvram_ + nvOff, &be, sizeof(be));
+                return;
+            }
+            if (a <= 0x010000u - 2u)
+                return;
+        }
+        bus_->write16(a, v);
+    }
     inline void memWrite32(uint32_t addr, uint32_t v) {
+        const uint32_t a = addr & 0x00FFFFFFu;
+        if (fastWorkRam_ != nullptr) {
+            const uint32_t wrOff = a - 0xFFC000u;
+            if (wrOff <= 0x1000u - 4u) {
+                const uint32_t be = PVS_BSWAP32(v);
+                std::memcpy(fastWorkRam_ + wrOff, &be, sizeof(be));
+                return;
+            }
+            const uint32_t nvOff = a - 0xFF8000u;
+            if (nvOff <= 0x4000u - 4u) {
+                const uint32_t be = PVS_BSWAP32(v);
+                std::memcpy(fastNvram_ + nvOff, &be, sizeof(be));
+                return;
+            }
+            if (a <= 0x010000u - 4u)
+                return;
+        }
         memWrite16(addr, static_cast<uint16_t>(v >> 16));
         memWrite16(addr + 2, static_cast<uint16_t>(v & 0xFFFF));
     }
 
-    inline uint16_t fetch16() { uint16_t v = memRead16(pc); pc += 2; return v; }
-    inline uint32_t fetch32() { uint32_t v = memRead32(pc); pc += 4; return v; }
+    inline uint16_t fetch16() {
+        const uint32_t a = pc & 0x00FFFFFFu;
+        if (fastRom_ != nullptr && a <= 0x010000u - 2u) {
+            pc += 2;
+            uint16_t raw = 0;
+            std::memcpy(&raw, fastRom_ + a, sizeof(raw));
+            return PVS_BSWAP16(raw);
+        }
+        const uint16_t v = memRead16(pc);
+        pc += 2;
+        return v;
+    }
+    inline uint32_t fetch32() {
+        const uint32_t a = pc & 0x00FFFFFFu;
+        if (fastRom_ != nullptr && a <= 0x010000u - 4u) {
+            pc += 4;
+            uint32_t raw = 0;
+            std::memcpy(&raw, fastRom_ + a, sizeof(raw));
+            return PVS_BSWAP32(raw);
+        }
+        const uint32_t v = memRead32(pc);
+        pc += 4;
+        return v;
+    }
 
     inline void push16(uint16_t v) { a[7] -= 2; memWrite16(a[7], v); }
     inline void push32(uint32_t v) { a[7] -= 4; memWrite32(a[7], v); }

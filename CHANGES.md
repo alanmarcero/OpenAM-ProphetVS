@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.0.11
+- Switched Windows builds to `ClangCL` (`/O2 /clang:-O3`), added `MC68000` direct ROM/RAM fast-memory pointers, parallelized active multi-board rendering via `MultiBoardPool`, and eliminated `boardMutex_` lock contention in `getProgramName`.
+
 ## 2.0.10
 - Added a 20 px bottom version footer bar (`v2.0.10`) across both collapsed (`1440 x 708`) and expanded (`1440 x 1264`) views with 26 px right padding to clear the bottom-right resize grip cleanly without overlapping keys, controls, or overlays.
 
