@@ -96,6 +96,12 @@ void ProphetVsEngine::resetAudio() {
     scopePos_ = 0;
 }
 
+void ProphetVsEngine::primeFromBoard(const ProphetVsBoard& board) noexcept {
+    muteSmooth_ = board.audioUnmuted() ? 1.0f : 0.0f;
+    masterLSmooth_ = static_cast<float>(board.dac().masterVolL) * (1.0f / 22000.0f);
+    masterRSmooth_ = static_cast<float>(board.dac().masterVolR) * (1.0f / 22000.0f);
+}
+
 void ProphetVsEngine::stepI625Clock(const ProphetVsBoard& board) {
     const auto& chips = board.i625();
     constexpr float kInv2048 = 1.0f / 2048.0f;

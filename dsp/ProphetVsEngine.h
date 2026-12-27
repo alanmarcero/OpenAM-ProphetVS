@@ -20,6 +20,7 @@ public:
 
     void prepare(double sampleRate);
     void resetAudio();
+    void primeFromBoard(const ProphetVsBoard& board) noexcept;
 
     // Render `numSamples` stereo float frames directly from live emulated silicon.
     void renderBlock(ProphetVsBoard& board, float* outL, float* outR, int numSamples);

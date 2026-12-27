@@ -1018,12 +1018,293 @@ bool runUiVerificationSuite() {
         editor.reset();
     }
 
-    // Validators must not write the last-session file.
-    for (const char* exe : { "auval", "auvaltool", "pluginval", "vst3plugintesthost" })
-        if (!suite::LastSessionState::isPluginHelperProcessName(exe))
-            return fail(std::string("LastSessionState runs inside ") + exe);
+    // Validators and Python script hosts must not write the last-session file.
+    const std::array<const char*, 8> helperExes{
+        "auval", "auvaltool", "pluginval", "vst3plugintesthost",
+        "python", "python3", "python3.12", "pythonw"
+    };
+    const auto missedHelper = std::find_if(helperExes.begin(), helperExes.end(), [](const char* exe) {
+        return !suite::LastSessionState::isPluginHelperProcessName(exe);
+    });
+    if (missedHelper != helperExes.end())
+        return fail(std::string("LastSessionState runs inside ") + *missedHelper);
+    if (suite::LastSessionState::isPluginHelperProcessName("reaper"))
+        return fail("LastSessionState excluded real DAW host 'reaper'");
 
     std::cout << "ALL HEADLESS UI & HOST INVARIANT TESTS PASSED.\n";
+    return true;
+}
+
+bool runPolyphonyChecks() {
+    const juce::File tempRoot = juce::File::getSpecialLocation(juce::File::tempDirectory)
+        .getChildFile("openam_pvs_poly_" + juce::String(juce::Time::currentTimeMillis()));
+    tempRoot.createDirectory();
+    struct TempCleaner {
+        juce::File dir;
+        ~TempCleaner() { dir.deleteRecursively(); }
+    } cleaner{ tempRoot };
+
+    OpenAmProphetVsProcessor proc;
+    proc.setStorageRootForTesting(tempRoot);
+    const bool rom = proc.getUiSnapshot().romLoaded;
+    proc.prepareToPlay(48000.0, 512);
+    std::cout << "Running 24-voice 3-board polyphony checks (" << (rom ? "ROM" : "no ROM") << ")...\n";
+
+    juce::AudioBuffer<float> block(2, 512);
+    auto stepBlocks = [&](int count, juce::MidiBuffer* midiIn) {
+        int b = 0;
+        while (b < count) {
+            block.clear();
+            juce::MidiBuffer empty;
+            auto& mb = (b == 0 && midiIn != nullptr) ? *midiIn : empty;
+            proc.processBlock(block, mb);
+            ++b;
+        }
+    };
+
+    // Start in Single mode, Unison off.
+    proc.uiSetSynthParam(pvsparams::ParamId::KbMode, 0, true);
+    proc.uiSetSynthParam(pvsparams::ParamId::UnisonDetune, 0, true);
+    stepBlocks(8, nullptr);
+
+    if (proc.isAuxBoardAudioActiveForTesting(1) || proc.isAuxBoardAudioActiveForTesting(2))
+        return fail("Aux boards were active while idle");
+
+    // 8 notes fit on Board 0 while aux boards 1..2 stay asleep.
+    {
+        juce::MidiBuffer on8;
+        int n = 0;
+        while (n < 8) {
+            on8.addEvent(juce::MidiMessage::noteOn(1, 36 + n, static_cast<juce::uint8>(100)), 0);
+            ++n;
+        }
+        stepBlocks(2, &on8);
+        if (proc.isAuxBoardAudioActiveForTesting(1) || proc.isAuxBoardAudioActiveForTesting(2))
+            return fail("8-note chord woke idle aux boards unnecessarily");
+
+        // Notes 9..24 spill evenly across Boards 1 and 2 (8 voices per board = 24 total).
+        juce::MidiBuffer on16More;
+        n = 8;
+        while (n < 24) {
+            on16More.addEvent(juce::MidiMessage::noteOn(1, 36 + n, static_cast<juce::uint8>(100)), 0);
+            ++n;
+        }
+        stepBlocks(12, &on16More);
+
+        std::array<int, OpenAmProphetVsProcessor::kBoardCount> perBoard{};
+        n = 0;
+        while (n < 24) {
+            const int owner = proc.boardForMidiNoteForTesting(0, 36 + n);
+            if (owner < 0 || owner >= OpenAmProphetVsProcessor::kBoardCount)
+                return fail("Note " + std::to_string(36 + n) + " missing board assignment");
+            ++perBoard[static_cast<size_t>(owner)];
+            ++n;
+        }
+        if (perBoard[0] != 8 || perBoard[1] != 8 || perBoard[2] != 8)
+            return fail("Expected 8/8/8 Single-mode distribution, got "
+                        + std::to_string(perBoard[0]) + "/" + std::to_string(perBoard[1]) + "/" + std::to_string(perBoard[2]));
+        if (!proc.isAuxBoardAudioActiveForTesting(1) || !proc.isAuxBoardAudioActiveForTesting(2))
+            return fail("Aux boards did not wake for 24-voice chord");
+        if (rom && proc.getUiSnapshot().activeVoiceCount <= 8)
+            return fail("Live ROM 24-voice chord reported <= 8 active voices ("
+                        + std::to_string(proc.getUiSnapshot().activeVoiceCount) + ")");
+
+        // Release all 24 notes -> every owner clears and aux boards return to sleep after tail.
+        juce::MidiBuffer off24;
+        n = 0;
+        while (n < 24) {
+            off24.addEvent(juce::MidiMessage::noteOff(1, 36 + n), 0);
+            ++n;
+        }
+        stepBlocks(1, &off24);
+        n = 0;
+        while (n < 24) {
+            if (proc.boardForMidiNoteForTesting(0, 36 + n) != -1)
+                return fail("Note " + std::to_string(36 + n) + " kept owner after Note Off");
+            ++n;
+        }
+        // Let release tail decay so aux boards go back to idle sleep.
+        proc.uiSetSynthParam(pvsparams::ParamId::AmpRate4, 0, true);
+        stepBlocks(120, nullptr);
+        if (proc.isAuxBoardAudioActiveForTesting(1) || proc.isAuxBoardAudioActiveForTesting(2))
+            return fail("Aux boards stayed awake after release tail ended");
+    }
+
+    // Double mode: 12 layered notes = 4 per board (24 hardware voices).
+    {
+        proc.uiSetSynthParam(pvsparams::ParamId::KbMode, 2, true);
+        stepBlocks(8, nullptr);
+        juce::MidiBuffer on12;
+        int n = 0;
+        while (n < 12) {
+            on12.addEvent(juce::MidiMessage::noteOn(1, 48 + n, static_cast<juce::uint8>(100)), 0);
+            ++n;
+        }
+        stepBlocks(2, &on12);
+        std::array<int, OpenAmProphetVsProcessor::kBoardCount> perBoard{};
+        n = 0;
+        while (n < 12) {
+            const int owner = proc.boardForMidiNoteForTesting(0, 48 + n);
+            if (owner < 0 || owner >= OpenAmProphetVsProcessor::kBoardCount)
+                return fail("Double-mode note missing board owner");
+            ++perBoard[static_cast<size_t>(owner)];
+            ++n;
+        }
+        if (perBoard[0] != 4 || perBoard[1] != 4 || perBoard[2] != 4)
+            return fail("Expected 4/4/4 Double-mode distribution, got "
+                        + std::to_string(perBoard[0]) + "/" + std::to_string(perBoard[1]) + "/" + std::to_string(perBoard[2]));
+        juce::MidiBuffer off12;
+        n = 0;
+        while (n < 12) {
+            off12.addEvent(juce::MidiMessage::noteOff(1, 48 + n), 0);
+            ++n;
+        }
+        stepBlocks(60, &off12);
+    }
+
+    // Split mode: 12 Left + 12 Right = 4+4 per board (24 hardware voices).
+    {
+        proc.uiSetSynthParam(pvsparams::ParamId::KbMode, 1, true);
+        proc.uiSetSynthParam(pvsparams::ParamId::SplitPoint, 60, true);
+        stepBlocks(8, nullptr);
+        juce::MidiBuffer onSplit;
+        int n = 0;
+        while (n < 12) {
+            onSplit.addEvent(juce::MidiMessage::noteOn(1, 36 + n, static_cast<juce::uint8>(100)), 0);
+            onSplit.addEvent(juce::MidiMessage::noteOn(1, 60 + n, static_cast<juce::uint8>(100)), 0);
+            ++n;
+        }
+        stepBlocks(2, &onSplit);
+        std::array<int, OpenAmProphetVsProcessor::kBoardCount> leftCnt{};
+        std::array<int, OpenAmProphetVsProcessor::kBoardCount> rightCnt{};
+        n = 0;
+        while (n < 12) {
+            const int lOwner = proc.boardForMidiNoteForTesting(0, 36 + n);
+            const int rOwner = proc.boardForMidiNoteForTesting(0, 60 + n);
+            if (lOwner < 0 || rOwner < 0)
+                return fail("Split-mode note missing board owner");
+            ++leftCnt[static_cast<size_t>(lOwner)];
+            ++rightCnt[static_cast<size_t>(rOwner)];
+            ++n;
+        }
+        if (leftCnt[0] != 4 || leftCnt[1] != 4 || leftCnt[2] != 4
+            || rightCnt[0] != 4 || rightCnt[1] != 4 || rightCnt[2] != 4)
+            return fail("Expected 4/4/4 Split-mode distribution per zone");
+        juce::MidiBuffer offSplit;
+        n = 0;
+        while (n < 12) {
+            offSplit.addEvent(juce::MidiMessage::noteOff(1, 36 + n), 0);
+            offSplit.addEvent(juce::MidiMessage::noteOff(1, 60 + n), 0);
+            ++n;
+        }
+        stepBlocks(60, &offSplit);
+    }
+
+    // Unison (Mono) mode routes strictly to Board 0 so legato/stack stays coherent.
+    {
+        proc.uiSetSynthParam(pvsparams::ParamId::KbMode, 0, true);
+        proc.uiSetSynthParam(pvsparams::ParamId::UnisonDetune, 2, true);
+        stepBlocks(8, nullptr);
+        juce::MidiBuffer onMono;
+        int n = 0;
+        while (n < 10) {
+            onMono.addEvent(juce::MidiMessage::noteOn(1, 48 + n, static_cast<juce::uint8>(100)), 0);
+            ++n;
+        }
+        stepBlocks(2, &onMono);
+        int nCheck = 0;
+        while (nCheck < 10) {
+            if (proc.boardForMidiNoteForTesting(0, 48 + nCheck) != 0)
+                return fail("Unison mode spilled note " + std::to_string(48 + nCheck) + " off Board 0");
+            ++nCheck;
+        }
+        juce::MidiBuffer offMono;
+        n = 0;
+        while (n < 10) {
+            offMono.addEvent(juce::MidiMessage::noteOff(1, 48 + n), 0);
+            ++n;
+        }
+        stepBlocks(60, &offMono);
+        proc.uiSetSynthParam(pvsparams::ParamId::UnisonDetune, 0, true);
+        stepBlocks(8, nullptr);
+    }
+
+    // Single-voice loudness parity between Board 0 and Board 1 on live ROM.
+    if (rom) {
+        proc.loadBundledBank(10, false); // OpenAM Curated (Prog 31 = clean INIT VS, Chorus OFF, AmpRate4=0)
+        proc.uiSelectProgram(31);
+        stepBlocks(4, nullptr);
+        // Move Joystick while aux boards are asleep, and isolate Osc A (Wave 32 Cosine) on all Mix Env points.
+        proc.uiSetJoystick(-1.0f, 0.0f, true);
+        int pt = 0;
+        while (pt < 5) {
+            proc.uiSetSynthParam(static_cast<pvsparams::ParamId>(static_cast<int>(pvsparams::ParamId::MixX0) + pt), -64, true);
+            stepBlocks(3, nullptr);
+            ++pt;
+        }
+        stepBlocks(12, nullptr);
+        auto measureRms = [&](int blocks) {
+            double sq = 0.0;
+            int total = 0;
+            int b = 0;
+            while (b < blocks) {
+                block.clear();
+                juce::MidiBuffer empty;
+                proc.processBlock(block, empty);
+                if (b >= 6) {
+                    const float* lPtr = block.getReadPointer(0);
+                    const float* rPtr = block.getReadPointer(1);
+                    int i = 0;
+                    while (i < 512) {
+                        sq += 0.5 * (double(lPtr[i]) * lPtr[i] + double(rPtr[i]) * rPtr[i]);
+                        ++total;
+                        ++i;
+                    }
+                }
+                ++b;
+            }
+            return std::sqrt(sq / std::max(1, total));
+        };
+
+        juce::MidiBuffer onSolo;
+        onSolo.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<juce::uint8>(100)), 0);
+        stepBlocks(30, &onSolo);
+        const double rmsBoard0 = measureRms(18);
+        juce::MidiBuffer offSolo;
+        offSolo.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+        stepBlocks(40, &offSolo);
+
+        // Hold 8 filler notes on Board 0, strike C4 on Board 1, then release the 8 filler notes.
+        juce::MidiBuffer on9;
+        int k = 0;
+        while (k < 8) {
+            on9.addEvent(juce::MidiMessage::noteOn(1, 36 + k, static_cast<juce::uint8>(100)), 0);
+            ++k;
+        }
+        on9.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<juce::uint8>(100)), 0);
+        stepBlocks(1, &on9);
+        if (proc.boardForMidiNoteForTesting(0, 60) != 1)
+            return fail("9th note did not land on Board 1 for loudness parity check");
+        juce::MidiBuffer offFiller;
+        k = 0;
+        while (k < 8) {
+            offFiller.addEvent(juce::MidiMessage::noteOff(1, 36 + k), 0);
+            ++k;
+        }
+        stepBlocks(30, &offFiller);
+        const double rmsBoard1 = measureRms(18);
+        juce::MidiBuffer offBoard1;
+        offBoard1.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+        stepBlocks(80, &offBoard1);
+
+        const double ratioDb = 20.0 * std::log10(std::max(1e-7, rmsBoard1) / std::max(1e-7, rmsBoard0));
+        std::cout << "  Single-voice loudness parity: Board 0 RMS=" << rmsBoard0
+                  << ", Board 1 RMS=" << rmsBoard1 << " (" << ratioDb << " dB)\n";
+        if (rmsBoard0 < 0.02 || std::abs(ratioDb) > 0.5)
+            return fail("Single-voice loudness mismatch between Board 0 and Board 1");
+    }
+
+    std::cout << "  [PASS] 24-voice 3-board routing, mode guards, idle sleep & loudness parity verified.\n";
     return true;
 }
 
@@ -1284,7 +1565,7 @@ int main(int argc, char** argv) {
     }
 
     if (testUi) {
-        if (!runUiVerificationSuite() || !runStuckNoteChecks())
+        if (!runUiVerificationSuite() || !runPolyphonyChecks() || !runStuckNoteChecks())
             return 1;
         if (outPath.isEmpty())
             return 0;

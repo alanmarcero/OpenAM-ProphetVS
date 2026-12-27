@@ -3,6 +3,7 @@
 #include "Acia6850.h"
 #include "Cpu68k.h"
 #include "Hd44780Lcd.h"
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <deque>
@@ -165,6 +166,10 @@ public:
     void sendMidiIn(const uint8_t* bytes, size_t len);
     size_t pendingMidiRxCount() const noexcept { return acia_.pendingRxCount(); }
     bool midiInIdle() const noexcept { return acia_.pendingRxCount() == 0 && midiInRingFill() == 0; }
+    bool hasPendingButton() const noexcept {
+        return std::any_of(buttonReleaseCountdown_.begin(), buttonReleaseCountdown_.end(),
+                           [](int c) { return c > 0; });
+    }
     bool isButtonHeld(ButtonId btn) const noexcept {
         const int idx = static_cast<int>(btn);
         if (idx < 0 || idx >= 56)

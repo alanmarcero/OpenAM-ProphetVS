@@ -130,6 +130,9 @@ public:
         }
     };
 
+    static constexpr int kBoardCount = 3; // 3 x 8-voice hardware boards = 24 voices
+    static constexpr int kTotalVoices = kBoardCount * 8;
+
     static const std::vector<BundledBankDescriptor>& bundledBanks();
 
     OpenAmProphetVsProcessor();
@@ -247,6 +250,8 @@ public:
     bool isButtonHeldForTesting(pvs::ButtonId btn) const;
     int adcPitchCallsForTesting() const noexcept { return adcPitchWriteCount_.load(std::memory_order_relaxed); }
     int adcModCallsForTesting() const noexcept { return adcModWriteCount_.load(std::memory_order_relaxed); }
+    int boardForMidiNoteForTesting(int ch0to15, int midiNote) const;
+    bool isAuxBoardAudioActiveForTesting(int boardIdx) const;
     std::unique_lock<std::mutex> lockHardwareForTesting() { return std::unique_lock<std::mutex>(hwMutex_); }
 
     juce::File renderPreviewWav();
@@ -285,6 +290,14 @@ private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
     void seedDefaultPreBundledBanksLocked();
     void sendBootEnableMidiParamsLocked();
+    void finishRomLoadLocked();
+    void resetBoardRoutingStateLocked();
+    void markAuxSyncLocked(int cycles) noexcept;
+    void wakeAuxBoardForNoteLocked(int boardIdx, int ch0to15);
+    int countBoardTrackedNotesLocked(int boardIdx, bool filterZone, bool rightZone, int splitPoint) const noexcept;
+    int countBoardActiveVcaLocked(int boardIdx, int vStart, int vEnd) const noexcept;
+    int pickBoardForNoteLocked(int ch0to15, int note);
+    void recomputeHeldNoteLocked(int note7) noexcept;
     bool tryLoadRomFromDirectory(const juce::File& dir);
     void timerCallback() override;
     void enqueueCmd(const UiCmd& cmd) noexcept;
@@ -306,9 +319,43 @@ private:
     juce::MemoryBlock capturePatchStateBlock();
     void applyPatchStateBlock(const juce::MemoryBlock& mb);
 
-    pvs::ProphetVsBoard board_;
-    pvs::ProphetVsEngine engine_;
+    // Heap-allocated so 3 stacked hardware boards (~500 KB) stay off the host stack.
+    std::array<std::unique_ptr<pvs::ProphetVsBoard>, kBoardCount> boards_;
+    std::array<std::unique_ptr<pvs::ProphetVsEngine>, kBoardCount> engines_;
+    pvs::ProphetVsBoard& board_;
+    pvs::ProphetVsEngine& engine_;
     mutable std::mutex hwMutex_;
+
+    static constexpr int kAuxScratchSamples = 512;
+    static constexpr int kAuxAdcSyncCycles = 48000;      // 6 ms @ 8 MHz (~6 IRQ1 ticks to latch ADC)
+    static constexpr int kAuxNrpnSyncCycles = 160000;
+    static constexpr int kAuxProgramSyncCycles = 480000;
+    std::array<float, kAuxScratchSamples> auxL_{};
+    std::array<float, kAuxScratchSamples> auxR_{};
+    std::array<bool, kBoardCount> auxAudioActive_{};
+    std::array<int, kBoardCount> auxMinActiveSamples_{};
+    std::array<int, kBoardCount> auxSilentSamples_{};
+    std::array<int, kBoardCount> auxSyncCycles_{};
+    std::array<double, kBoardCount> auxCpuCycleAccum_{};
+    std::array<std::array<int8_t, 128>, 16> midiNoteBoard_{};
+    std::array<std::array<int8_t, 128>, 16> midiSustainedBoard_{};
+    std::array<bool, 16> midiSustainDown_{};
+    std::array<int8_t, 128> uiKeyBoard_{};
+    std::array<int8_t, 128> uiSustainedBoard_{};
+    bool uiSustainDown_ = false;
+    std::array<int, 16> rrCursor_{};
+    std::array<int, 16> lastMidiPitch_{};
+    std::array<uint8_t, 16> lastMidiMod_{};
+    std::array<uint8_t, 16> lastMidiSustain_{};
+    std::array<uint8_t, 16> lastMidiPressure_{};
+    std::array<std::array<int, 16>, kBoardCount> auxSentPitch_{};
+    std::array<std::array<uint8_t, 16>, kBoardCount> auxSentMod_{};
+    std::array<std::array<uint8_t, 16>, kBoardCount> auxSentSustain_{};
+    std::array<std::array<uint8_t, 16>, kBoardCount> auxSentPressure_{};
+    float combinedPeakL_ = 0.0f;
+    float combinedPeakR_ = 0.0f;
+    std::array<float, 256> combinedScope_{};
+    int combinedScopePos_ = 0;
 
     juce::AudioProcessorValueTreeState apvts_;
     MidiCcMapping midiCc_{ apvts_ };
