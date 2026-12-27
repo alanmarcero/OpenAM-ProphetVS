@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.0.10
+- Added a 20 px bottom version footer bar (`v2.0.10`) across both collapsed (`1440 x 708`) and expanded (`1440 x 1264`) views with 26 px right padding to clear the bottom-right resize grip cleanly without overlapping keys, controls, or overlays.
+
 ## 2.0.9
 - Raised polyphony to 24 voices by stacking 3 heap-allocated 8-voice hardware boards by default (24 Single voices, 12+12 Split voices, 12 Double-layered notes) with per-channel `(channel, note)` ownership tracking, Mono/Unison/Arpeggiator single-board coherence, identical single-voice loudness, and automatic idle sleep on auxiliary boards.
 - Excluded `python`, `python3*`, and `pythonw` helper hosts from `LastSessionState` persistence.

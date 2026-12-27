@@ -2,13 +2,13 @@
 
 All screenshots in `docs/screenshots/` are rendered deterministically via the headless `OpenAmPvsShot` renderer (`tools/snapshot.cpp`) with metering/oscilloscope frozen for bit-identical PNG output.
 
-## Collapsed 1986 61-Key Hardware Clone (`1440 x 688`)
+## Collapsed 1986 61-Key Hardware Clone (`1440 x 708`)
 ![Collapsed 1986 Prophet VS Hardware Clone](screenshots/preview.png)
 
-## Expanded Full Parameter Editor Deck (`1440 x 1244`)
+## Expanded Full Parameter Editor Deck (`1440 x 1264`)
 ![Expanded 143-Parameter Prophet VS Editor Deck](screenshots/editor_expanded.png)
 
-## Live CEM3379 Filter Edit & Keybed Highlight (`1440 x 688`)
+## Live CEM3379 Filter Edit & Keybed Highlight (`1440 x 708`)
 ![Live Filter Edit State](screenshots/filter_edit.png)
 
 ## Reproducing Locally

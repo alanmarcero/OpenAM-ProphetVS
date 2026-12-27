@@ -10,6 +10,8 @@
 class OpenAmProphetVsEditor : public juce::AudioProcessorEditor,
                               public juce::FileDragAndDropTarget {
 public:
+    static constexpr int kFooterH = 20;
+
     explicit OpenAmProphetVsEditor(OpenAmProphetVsProcessor& proc);
     ~OpenAmProphetVsEditor() override;
 

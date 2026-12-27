@@ -209,6 +209,7 @@ if(PVS_BUILD_PLUGIN)
             JUCE_REPORT_APP_USAGE=0
             JUCE_STANDALONE_APPLICATION=1
             JucePlugin_Build_Standalone=0
+            JucePlugin_VersionString="${PVS_VERSION}"
             JUCE_MODAL_LOOPS_PERMITTED=1)
         target_link_libraries(OpenAmPvsShot PRIVATE
             pvs_core

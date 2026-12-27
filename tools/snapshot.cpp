@@ -200,8 +200,17 @@ bool runUiVerificationSuite() {
     if (editor == nullptr)
         return fail("createEditor returned nullptr");
 
+    editor->setEditorExpanded(false);
+    editor->setSize(pvsui::ProphetVsPanel::kLogicalW,
+                    pvsui::ProphetVsPanel::kCompactH + OpenAmProphetVsEditor::kFooterH);
+    if (editor->panel().getBounds() != editor->getLocalBounds().withTrimmedBottom(OpenAmProphetVsEditor::kFooterH))
+        return fail("Compact panel bounds did not reserve bottom footer height");
+
     editor->setEditorExpanded(true);
-    editor->setSize(pvsui::ProphetVsPanel::kLogicalW, pvsui::ProphetVsPanel::kExpandedH);
+    editor->setSize(pvsui::ProphetVsPanel::kLogicalW,
+                    pvsui::ProphetVsPanel::kExpandedH + OpenAmProphetVsEditor::kFooterH);
+    if (editor->panel().getBounds() != editor->getLocalBounds().withTrimmedBottom(OpenAmProphetVsEditor::kFooterH))
+        return fail("Expanded panel bounds did not reserve bottom footer height");
     auto& panel = editor->panel();
     panel.setDeterministicRenderMode(true);
     panel.setQwertyEnabled(true);
@@ -1589,7 +1598,8 @@ int main(int argc, char** argv) {
     std::unique_ptr<OpenAmProphetVsEditor> editor(static_cast<OpenAmProphetVsEditor*>(proc.createEditor()));
     editor->setEditorExpanded(expanded);
     const int logicalW = pvsui::ProphetVsPanel::kLogicalW;
-    const int logicalH = expanded ? pvsui::ProphetVsPanel::kExpandedH : pvsui::ProphetVsPanel::kCompactH;
+    const int logicalH = (expanded ? pvsui::ProphetVsPanel::kExpandedH : pvsui::ProphetVsPanel::kCompactH)
+                       + OpenAmProphetVsEditor::kFooterH;
     const int outW = std::max(1, static_cast<int>(std::lround(static_cast<float>(logicalW) * scale)));
     const int outH = std::max(1, static_cast<int>(std::lround(static_cast<float>(logicalH) * scale)));
     editor->setSize(outW, outH);

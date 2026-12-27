@@ -403,7 +403,7 @@ int OpenAmProphetVsEditor::computeFittedWidth(int targetLogicalH) const noexcept
 
 void OpenAmProphetVsEditor::updateAspectAndSize(bool expanded, int preferredWidth) {
     const int logicalW = pvsui::ProphetVsPanel::kLogicalW;
-    const int logicalH = expanded ? pvsui::ProphetVsPanel::kExpandedH : pvsui::ProphetVsPanel::kCompactH;
+    const int logicalH = (expanded ? pvsui::ProphetVsPanel::kExpandedH : pvsui::ProphetVsPanel::kCompactH) + kFooterH;
     const double aspect = static_cast<double>(logicalW) / static_cast<double>(logicalH);
     getConstrainer()->setFixedAspectRatio(aspect);
 
@@ -445,6 +445,16 @@ suite::ToolbarTheme OpenAmProphetVsEditor::buildProphetOverlayTheme() const {
 
 void OpenAmProphetVsEditor::paint(juce::Graphics& g) {
     g.fillAll(pvsui::col::kChassisDeep);
+    const auto footer = getLocalBounds().removeFromBottom(kFooterH);
+    g.setColour(pvsui::col::kUtilityBarBot);
+    g.fillRect(footer);
+    g.setColour(pvsui::col::kChassisLit);
+    g.fillRect(footer.getX(), footer.getY(), footer.getWidth(), 1);
+    g.setColour(pvsui::col::kInkMuted);
+    g.setFont(pvsui::FontStore::get(pvsui::FontRole::Mono, 11.0f));
+    g.drawText("v" JucePlugin_VersionString,
+               footer.reduced(8, 1).withTrimmedRight(18),
+               juce::Justification::centredRight, false);
 }
 
 void OpenAmProphetVsEditor::paintOverChildren(juce::Graphics& g) {
@@ -463,11 +473,12 @@ void OpenAmProphetVsEditor::paintOverChildren(juce::Graphics& g) {
 }
 
 void OpenAmProphetVsEditor::resized() {
-    panel_.setBounds(getLocalBounds());
+    const auto content = getLocalBounds().withTrimmedBottom(kFooterH);
+    panel_.setBounds(content);
     const int topOffset = static_cast<int>(std::lround(
         static_cast<float>(pvsui::ProphetVsPanel::kUtilityH)
-        * (static_cast<float>(getHeight()) / static_cast<float>(std::max(1, panel_.currentLogicalH())))));
-    const auto overlay = getLocalBounds().withTrimmedTop(topOffset).reduced(14, 10);
+        * (static_cast<float>(content.getHeight()) / static_cast<float>(std::max(1, panel_.currentLogicalH())))));
+    const auto overlay = content.withTrimmedTop(topOffset).reduced(14, 10);
     if (patchBrowser_ != nullptr) patchBrowser_->setBounds(overlay);
     if (settingsDialog_ != nullptr) settingsDialog_->setBounds(overlay);
     if (vectorEditor_ != nullptr) vectorEditor_->setBounds(overlay.reduced(20, 14));
