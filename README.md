@@ -90,4 +90,6 @@ On Windows with LLVM `clang-cl`, Ninja, and `xwin`:
 
 ## License
 
-Source code, the built-in `OpenAM Curated` bank, and the CC0 1.0 `AKWF` wave conversion are provided under the [MIT License](LICENSE). Third-party historical/community `.syx` banks under `presets/` are preserved for compatibility with upstream attribution and are excluded from the MIT code grant (see [`presets/README.md`](presets/README.md)). Embedded static UI fonts (`Archivo`, `JetBrains Mono`) are licensed under the SIL Open Font License 1.1 (see `fonts/OFL-*.txt`).
+Distributed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [LICENSE](LICENSE) and [THIRD_PARTY.md](THIRD_PARTY.md). Bundled UI fonts under `fonts/` are licensed under the SIL Open Font License 1.1 (`fonts/OFL-*.txt`).
+
+- Historical/community third-party `.syx` banks under `presets/` are excluded from the AGPL-3.0 source grant; see [`presets/README.md`](presets/README.md).
