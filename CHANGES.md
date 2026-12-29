@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.0
+- Added an integrated 3U 19-inch hardware **Synth Programmer for Prophet VS** mounted permanently above the 61-key keybed (`1440 x 1088` default window; `1440 x 1644` with the collapsible Editor Deck expanded):
+  - **45 tactile rotary potentiometers** (39 matte-black pots + 6 electric-blue `MOD AMOUNT` pots) with radial LFO waveform icons (`TRI`, `SQR`, `SAW`, `RAMP`, `RND`), `2ND L` (`Mix Envelope` X/Y levels & rates) and `2ND R` (`8-Voice Pan`, `Program Name` characters `1-8`, and `Link Program`) illuminated secondary silkscreen layers.
+  - **7 sculpted two-tier pushbuttons** (`2ND L`, `ARP`, `PEEK`, `2ND R`, `PREFS`, `PROGRAM`, and electric-blue `MOD`) plus a central **16x2 character OLED display** with twin-stem electric-blue encoder leader lines and **4 endless rotary encoders** covering paired `Coarse / Fine` oscillator tuning, `Rate 4 / 4A` dual-release stages, `Double Delay / Detune`, `Chorus L/R` mode, `Split Point / Keymode`, all 3 `Envelope Loop / Repeat` groups, 4-page 10-parameter `ARP` editing, all 7 sources x 49 switches in `MOD` routing mode, and non-destructive `PEEK` value inspection.
+  - Full 1:1 host automation gesture pairing, double-click reset to default, scroll-wheel stepping, hover tooltips, and unified Right-click / Alt-click menus (`Lock Param`, `CC Assignment`, `Value`) across all 143 synthesis/modulation parameters and 8-character `$1A2F` 5-bit Program Name editing (`$C04E..$C055`).
+
 ## 2.0.11
 - Switched Windows builds to `ClangCL` (`/O2 /clang:-O3`), added `MC68000` direct ROM/RAM fast-memory pointers, parallelized active multi-board rendering via `MultiBoardPool`, and eliminated `boardMutex_` lock contention in `getProgramName`.
 

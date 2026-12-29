@@ -100,9 +100,9 @@ void ProphetVsEditorDeck::buildLayout() {
 
     constexpr float kHdrH = 16.0f;
 
-    // Row 1 (y = 716..842, h = 126): OSCILLATORS A-D + MIX ENVELOPE & VECTOR STAGE
+    // Row 1 (h = 126): OSCILLATORS A-D + MIX ENVELOPE & VECTOR STAGE
     {
-        const juce::Rectangle<float> oscCard(12.0f, 716.0f, 616.0f, 126.0f);
+        const juce::Rectangle<float> oscCard(12.0f, kDeckTopY + 28.0f, 616.0f, 126.0f);
         cards_.push_back({ "OSCILLATORS A - D  (I-625 12-BIT WAVETABLES)", oscCard });
         const float bodyY = oscCard.getY() + kHdrH + 3.0f;
         const float colW = 150.0f;
@@ -135,7 +135,7 @@ void ProphetVsEditorDeck::buildLayout() {
     }
 
     {
-        const juce::Rectangle<float> mixCard(634.0f, 716.0f, 794.0f, 126.0f);
+        const juce::Rectangle<float> mixCard(634.0f, kDeckTopY + 28.0f, 794.0f, 126.0f);
         cards_.push_back({ "MIX ENVELOPE & VECTOR STAGE  (5-STAGE 2D TRAJECTORY)", mixCard });
         const float bodyY = mixCard.getY() + kHdrH + 3.0f;
         mixDiamondRect_ = juce::Rectangle<float>(mixCard.getX() + 6.0f, bodyY, 104.0f, 103.0f);
@@ -171,9 +171,9 @@ void ProphetVsEditorDeck::buildLayout() {
             addSlot(kMixXY[i], juce::Rectangle<float>(rx + static_cast<float>(i) * (xyW + 3.0f), botY, xyW, botH), true);
     }
 
-    // Row 2 (y = 848..966, h = 118): CEM3379 FILTER & FILTER ENV + AMP ENVELOPE
+    // Row 2 (h = 118): CEM3379 FILTER & FILTER ENV + AMP ENVELOPE
     {
-        const juce::Rectangle<float> filCard(12.0f, 848.0f, 816.0f, 118.0f);
+        const juce::Rectangle<float> filCard(12.0f, kDeckTopY + 160.0f, 816.0f, 118.0f);
         cards_.push_back({ "CEM3379 24DB LOW-PASS FILTER & FILTER ENVELOPE", filCard });
         const float bodyY = filCard.getY() + kHdrH + 3.0f;
         const float bodyH = 95.0f;
@@ -209,7 +209,7 @@ void ProphetVsEditorDeck::buildLayout() {
     }
 
     {
-        const juce::Rectangle<float> ampCard(834.0f, 848.0f, 594.0f, 118.0f);
+        const juce::Rectangle<float> ampCard(834.0f, kDeckTopY + 160.0f, 594.0f, 118.0f);
         cards_.push_back({ "AMP ENVELOPE  (5-STAGE VCA CONTOUR)", ampCard });
         const float bodyY = ampCard.getY() + kHdrH + 3.0f;
         const float bodyH = 95.0f;
@@ -237,9 +237,9 @@ void ProphetVsEditorDeck::buildLayout() {
         addSlot(pvsparams::ParamId::AmpRepeat, juce::Rectangle<float>(mx, botY,  86.0f, rowH), true);
     }
 
-    // Row 3 (y = 972..1086, h = 114): LFO 1 & 2 + VOICE CONTROL / CHORUS + ARPEGGIATOR
+    // Row 3 (h = 114): LFO 1 & 2 + VOICE CONTROL / CHORUS + ARPEGGIATOR
     {
-        const juce::Rectangle<float> lfoCard(12.0f, 972.0f, 246.0f, 114.0f);
+        const juce::Rectangle<float> lfoCard(12.0f, kDeckTopY + 284.0f, 246.0f, 114.0f);
         cards_.push_back({ "LFO 1 & 2", lfoCard });
         const float bodyY = lfoCard.getY() + kHdrH + 3.0f;
         const float rowH = 44.0f;
@@ -256,7 +256,7 @@ void ProphetVsEditorDeck::buildLayout() {
     }
 
     {
-        const juce::Rectangle<float> vcCard(264.0f, 972.0f, 764.0f, 114.0f);
+        const juce::Rectangle<float> vcCard(264.0f, kDeckTopY + 284.0f, 764.0f, 114.0f);
         cards_.push_back({ "VOICE CONTROL, KEYBOARD MODE, BBD CHORUS & 8-VOICE PAN", vcCard });
         const float bodyY = vcCard.getY() + kHdrH + 3.0f;
         const float rowH = 44.0f;
@@ -293,7 +293,7 @@ void ProphetVsEditorDeck::buildLayout() {
     }
 
     {
-        const juce::Rectangle<float> arpCard(1034.0f, 972.0f, 394.0f, 114.0f);
+        const juce::Rectangle<float> arpCard(1034.0f, kDeckTopY + 284.0f, 394.0f, 114.0f);
         cards_.push_back({ "ARPEGGIATOR", arpCard });
         const float bodyY = arpCard.getY() + kHdrH + 3.0f;
         const float rowH = 44.0f;
@@ -317,9 +317,9 @@ void ProphetVsEditorDeck::buildLayout() {
         }
     }
 
-    // Row 4 (y = 1092..1238, h = 146): INTERACTIVE 7x15 MODULATION MATRIX & BIPOLAR AMOUNTS
+    // Row 4 (h = 146): INTERACTIVE 7x15 MODULATION MATRIX & BIPOLAR AMOUNTS
     {
-        const juce::Rectangle<float> modCard(12.0f, 1092.0f, 1416.0f, 146.0f);
+        const juce::Rectangle<float> modCard(12.0f, kDeckTopY + 404.0f, 1416.0f, 146.0f);
         cards_.push_back({ "INTERACTIVE MODULATION MATRIX  (ALL 7 SOURCES x OS r1.2 ROUTING BITS & BIPOLAR AMOUNTS)", modCard });
         const float bodyY = modCard.getY() + kHdrH + 3.0f;
 
@@ -833,7 +833,7 @@ void ProphetVsEditorDeck::paint(juce::Graphics& g,
         g.fillRect(deckRect);
     }
 
-    // Bolted steel seam + electric-blue trim bar + live hover readout strip (y = 688..712)
+    // Bolted steel seam + electric-blue trim bar + live hover readout strip (y = 1068..1092)
     g.setColour(juce::Colour(0xFF0B0D10));
     g.fillRect(0.0f, kDeckTopY, 1440.0f, 2.0f);
     g.setColour(col::kSeqBlue);

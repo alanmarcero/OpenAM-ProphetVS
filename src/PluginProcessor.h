@@ -185,6 +185,7 @@ public:
     void uiSetMixEnvPoint(int ptIdx, float nx, float ny);
     void uiSetOscWave(int oscIdx, int waveNum);
     void uiSetSynthParam(pvsparams::ParamId id, int rawVal, bool notifyHost = true);
+    void uiSetProgramNameChar(int charIdx0to7, int alphaIdx0to31);
     void uiBeginParamGesture(const juce::String& id);
     void uiEndParamGesture(const juce::String& id);
 
@@ -278,7 +279,8 @@ private:
             Panic,
             SetMixEnvPoint,
             SetOscWave,
-            SetSynthParam
+            SetSynthParam,
+            SetProgramNameChar
         };
         Type type = Type::Panic;
         int i1 = 0;

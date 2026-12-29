@@ -71,12 +71,13 @@ enum TopAction : int {
 };
 
 uint64_t hashVisualSnapshot(const OpenAmProphetVsProcessor::UiSnapshot& s,
-                            bool expanded, bool deterministic) noexcept {
+                            bool expanded, bool deterministic, uint64_t progHash) noexcept {
     uint64_t h = 14695981039346656037ull;
     auto mix = [&h](uint64_t v) {
         h ^= v;
         h *= 1099511628211ull;
     };
+    mix(progHash);
     mix(static_cast<uint64_t>(s.romLoaded ? 1 : 0));
     mix(static_cast<uint64_t>(s.currentProgram));
     mix(static_cast<uint64_t>(s.activeBankIdx));
@@ -187,7 +188,8 @@ ProphetVsPanel::ProphetVsPanel(OpenAmProphetVsProcessor& proc)
     unisonStrip_.syncFromProcessor();
     layoutUnisonStrip();
     snap_ = proc_.getUiSnapshot();
-    lastVisualHash_ = hashVisualSnapshot(snap_, editorExpanded_, deterministicRender_);
+    programmer_.syncProgramOrigin(snap_);
+    lastVisualHash_ = hashVisualSnapshot(snap_, editorExpanded_, deterministicRender_, programmer_.stateHash());
     startTimerHz(30);
 }
 
@@ -209,14 +211,16 @@ void ProphetVsPanel::refreshSnapshot() {
     if (snapshotOverrideActive_)
         return;
     snap_ = proc_.getUiSnapshot();
-    lastVisualHash_ = hashVisualSnapshot(snap_, editorExpanded_, deterministicRender_);
+    programmer_.syncProgramOrigin(snap_);
+    lastVisualHash_ = hashVisualSnapshot(snap_, editorExpanded_, deterministicRender_, programmer_.stateHash());
     repaint();
 }
 
 void ProphetVsPanel::setSnapshotOverride(const OpenAmProphetVsProcessor::UiSnapshot& snap) {
     snapshotOverrideActive_ = true;
     snap_ = snap;
-    lastVisualHash_ = hashVisualSnapshot(snap_, editorExpanded_, deterministicRender_);
+    programmer_.syncProgramOrigin(snap_);
+    lastVisualHash_ = hashVisualSnapshot(snap_, editorExpanded_, deterministicRender_, programmer_.stateHash());
     repaint();
 }
 
@@ -233,7 +237,7 @@ void ProphetVsPanel::setEditorExpanded(bool expanded) {
     editorExpanded_ = expanded;
     proc_.setEditorExpanded(expanded);
     layoutUnisonStrip();
-    lastVisualHash_ = hashVisualSnapshot(snap_, editorExpanded_, deterministicRender_);
+    lastVisualHash_ = hashVisualSnapshot(snap_, editorExpanded_, deterministicRender_, programmer_.stateHash());
     if (callbacks_.onEditorExpandedChanged)
         callbacks_.onEditorExpandedChanged(expanded);
     repaint();
@@ -254,6 +258,9 @@ void ProphetVsPanel::releaseAllPerformanceInputs() {
     dragModWheel_ = false;
     dragEditorSlot_ = -1;
     dragMixPt_ = -1;
+    dragProgPot_ = -1;
+    dragProgEnc_ = -1;
+    heldProgBtn_ = -1;
 
     if (heldSwitchIdx_ >= 0 && heldSwitchIdx_ < static_cast<int>(switches_.size())) {
         proc_.uiSetButtonHeld(switches_[static_cast<size_t>(heldSwitchIdx_)].id, false);
@@ -368,7 +375,8 @@ void ProphetVsPanel::timerCallback() {
         return;
 
     const auto nextSnap = proc_.getUiSnapshot();
-    const uint64_t nextHash = hashVisualSnapshot(nextSnap, editorExpanded_, deterministicRender_);
+    programmer_.syncProgramOrigin(nextSnap);
+    const uint64_t nextHash = hashVisualSnapshot(nextSnap, editorExpanded_, deterministicRender_, programmer_.stateHash());
     if (nextHash == lastVisualHash_)
         return;
     snap_ = nextSnap;
@@ -377,12 +385,12 @@ void ProphetVsPanel::timerCallback() {
 }
 
 void ProphetVsPanel::buildFaceplateGeometry() {
-    chassisRect_ = juce::Rectangle<float>(8.0f, 38.0f, 1424.0f, 646.0f);
+    chassisRect_ = juce::Rectangle<float>(8.0f, 38.0f, 1424.0f, 1026.0f);
     auto px = [this](float nx) { return chassisRect_.getX() + nx * chassisRect_.getWidth(); };
     auto py = [this](float ny) { return chassisRect_.getY() + ny * chassisRect_.getHeight(); };
     auto pw = [this](float nw) { return nw * chassisRect_.getWidth(); };
 
-    panelFoldY_ = 428.0f;
+    panelFoldY_ = 808.0f;
     upperBlueBar_ = juce::Rectangle<float>(px(0.0223f), 105.5f, pw(0.9568f), 5.5f);
     lowerBlueBar_ = juce::Rectangle<float>(264.0f, 385.5f, 946.5f, 5.5f);
     unisonRect_   = juce::Rectangle<float>(300.0f, 48.0f, 404.0f, 51.0f);
@@ -405,9 +413,9 @@ void ProphetVsPanel::buildFaceplateGeometry() {
     // Lower folded sheet-steel cheeks, authentic wheel slots, and 61-key black-felt keybed.
     leftCheekRect_  = juce::Rectangle<float>(chassisRect_.getX(), panelFoldY_, 125.0f, chassisRect_.getBottom() - panelFoldY_);
     rightCheekRect_ = juce::Rectangle<float>(1401.0f, panelFoldY_, chassisRect_.getRight() - 1401.0f, chassisRect_.getBottom() - panelFoldY_);
-    pitchWheelRect_ = juce::Rectangle<float>(40.0f, 498.0f, 24.0f, 122.0f);
-    modWheelRect_   = juce::Rectangle<float>(88.0f, 498.0f, 24.0f, 122.0f);
-    keybedRect_     = juce::Rectangle<float>(134.0f, 434.0f, 1266.0f, 244.0f);
+    pitchWheelRect_ = juce::Rectangle<float>(40.0f, 878.0f, 24.0f, 122.0f);
+    modWheelRect_   = juce::Rectangle<float>(88.0f, 878.0f, 24.0f, 122.0f);
+    keybedRect_     = juce::Rectangle<float>(134.0f, 814.0f, 1266.0f, 244.0f);
 
     // All 12 electric-blue solid group header bars (exact width of each switch group).
     groupHeaders_.clear();
@@ -598,13 +606,14 @@ void ProphetVsPanel::paintStaticFaceplate(juce::Graphics& g) const {
             g.fillRect(chassisRect_);
         }
 
-        // Studio directional 11 o'clock overhead lighting across bent steel panel
+        // Studio directional 11 o'clock overhead lighting across upper 1986 Prophet VS panel
+        const float upperPanelBotY = ProphetVsProgrammer::kTopY - 2.0f;
         juce::ColourGradient topLight(juce::Colour(0x28FFFFFF), chassisRect_.getX(), chassisRect_.getY(),
-                                      juce::Colour(0x42000000), chassisRect_.getRight() * 0.85f, panelFoldY_, false);
+                                      juce::Colour(0x42000000), chassisRect_.getRight() * 0.85f, upperPanelBotY, false);
         topLight.addColour(0.24, juce::Colour(0x0BFFFFFF));
         topLight.addColour(0.84, juce::Colour(0x16000000));
         g.setGradientFill(topLight);
-        g.fillRect(chassisRect_.getX(), chassisRect_.getY(), chassisRect_.getWidth(), panelFoldY_ - chassisRect_.getY());
+        g.fillRect(chassisRect_.getX(), chassisRect_.getY(), chassisRect_.getWidth(), upperPanelBotY - chassisRect_.getY());
 
         // Soft bent-sheet-steel upper hood reflection strip along top chassis crease
         juce::ColourGradient hoodSpec(juce::Colour(0x20FFFFFF), chassisRect_.getX(), chassisRect_.getY(),
@@ -618,6 +627,11 @@ void ProphetVsPanel::paintStaticFaceplate(juce::Graphics& g) const {
                    chassisRect_.getRight() - 2.0f, chassisRect_.getY() + 0.8f, 1.1f);
         g.drawLine(chassisRect_.getX() + 0.8f, chassisRect_.getY() + 2.0f,
                    chassisRect_.getX() + 0.8f, chassisRect_.getBottom() - 2.0f, 1.0f);
+
+        // Folded steel bevel separating upper 1986 Prophet VS panel from the 3U Synth Programmer
+        g.setColour(juce::Colours::white.withAlpha(0.13f));
+        g.fillRect(chassisRect_.getX(), upperPanelBotY - 1.3f, chassisRect_.getWidth(), 1.2f);
+        programmer_.paintStatic(g, steelTile_);
 
         // Lower cheek blocks (same matte powder-coat steel, angled deeper into shadow)
         juce::ColourGradient cheekShade(juce::Colour(0x2C000000), chassisRect_.getX(), panelFoldY_,
@@ -1955,7 +1969,7 @@ void ProphetVsPanel::paint(juce::Graphics& g) {
     const float scaleY = static_cast<float>(getHeight()) / static_cast<float>(currentLogicalH());
     g.addTransform(juce::AffineTransform::scale(scaleX, scaleY));
 
-    // Blit pre-baked static powder-coat faceplate (y = 0..688)
+    // Blit pre-baked static powder-coat faceplate & 3U hardware programmer (y = 0..1068)
     g.drawImage(staticBg_, juce::Rectangle<float>(0.0f, 0.0f, static_cast<float>(kLogicalW), static_cast<float>(kCompactH)),
                 juce::RectanglePlacement::stretchToFit);
 
@@ -1977,10 +1991,12 @@ void ProphetVsPanel::paint(juce::Graphics& g) {
     drawDataEntryPaddle(g);
     drawCartridgePortDynamic(g);
     drawRoutingMatrixActiveDots(g);
+    programmer_.paintDynamic(g, snap_, hoverProgPot_, dragProgPot_, hoverProgBtn_, heldProgBtn_,
+                             hoverProgEnc_, dragProgEnc_, hoverProgOledCol_);
     drawWheelBay(g);
     drawKeybed(g);
 
-    // Collapsible Prophet VS Full Parameter Editor Deck (y = 688..1244)
+    // Collapsible Prophet VS Full Parameter Editor Deck (y = 1068..1624)
     if (editorExpanded_)
         editorDeck_.paint(g, snap_, steelTile_, hoverEditorSlot_, dragEditorSlot_, dragMixPt_);
 }
@@ -2086,7 +2102,7 @@ void ProphetVsPanel::applyEditorParam(pvsparams::ParamId id, int rawVal) {
     proc_.uiSetSynthParam(id, clamped, true);
     if (!snapshotOverrideActive_)
         snap_ = proc_.getUiSnapshot();
-    lastVisualHash_ = hashVisualSnapshot(snap_, editorExpanded_, deterministicRender_);
+    lastVisualHash_ = hashVisualSnapshot(snap_, editorExpanded_, deterministicRender_, programmer_.stateHash());
     repaint();
 }
 
@@ -2103,13 +2119,99 @@ void ProphetVsPanel::applyDiscreteEditorParam(pvsparams::ParamId id, int rawVal)
         proc_.uiSetSynthParam(id, clamped, true);
         if (!snapshotOverrideActive_)
             snap_ = proc_.getUiSnapshot();
-        lastVisualHash_ = hashVisualSnapshot(snap_, editorExpanded_, deterministicRender_);
+        lastVisualHash_ = hashVisualSnapshot(snap_, editorExpanded_, deterministicRender_, programmer_.stateHash());
         repaint();
     } else {
         applyEditorParam(id, clamped);
     }
     if (p != nullptr)
         p->endChangeGesture();
+}
+
+void ProphetVsPanel::stepProgrammerEncoder(int encIdx, int stepDir, bool insideActiveGesture) {
+    if (encIdx < 0 || encIdx >= ProphetVsProgrammer::kEncoderCount || stepDir == 0)
+        return;
+    programmer_.stepEncoderAngle(encIdx, static_cast<float>(stepDir));
+    const auto bindings = programmer_.currentEncoderBindings(snap_);
+    const auto& b = bindings[static_cast<size_t>(encIdx)];
+
+    if (b.action == ProphetVsProgrammer::EncoderBinding::Action::EnvLoopGroup) {
+        programmer_.setEnvLoopGroup((programmer_.envLoopGroup() + (stepDir > 0 ? 1 : 2)) % 3);
+        lastVisualHash_ = hashVisualSnapshot(snap_, editorExpanded_, deterministicRender_, programmer_.stateHash());
+        repaint();
+        return;
+    }
+    if (b.action == ProphetVsProgrammer::EncoderBinding::Action::ArpPage) {
+        programmer_.setArpPage(programmer_.arpPage() + (stepDir > 0 ? 1 : -1));
+        lastVisualHash_ = hashVisualSnapshot(snap_, editorExpanded_, deterministicRender_, programmer_.stateHash());
+        repaint();
+        return;
+    }
+    if (b.action == ProphetVsProgrammer::EncoderBinding::Action::ModPage) {
+        programmer_.setModPage(programmer_.modPage() + (stepDir > 0 ? 1 : -1));
+        lastVisualHash_ = hashVisualSnapshot(snap_, editorExpanded_, deterministicRender_, programmer_.stateHash());
+        repaint();
+        return;
+    }
+    if (b.action == ProphetVsProgrammer::EncoderBinding::Action::ModSource) {
+        programmer_.setModSource((programmer_.modSource() + (stepDir > 0 ? 1 : 6)) % 7);
+        lastVisualHash_ = hashVisualSnapshot(snap_, editorExpanded_, deterministicRender_, programmer_.stateHash());
+        repaint();
+        return;
+    }
+    if (programmer_.peekActive()) {
+        lastVisualHash_ = hashVisualSnapshot(snap_, editorExpanded_, deterministicRender_, programmer_.stateHash());
+        repaint();
+        return;
+    }
+    if (b.action == ProphetVsProgrammer::EncoderBinding::Action::ProgBank
+        || b.action == ProphetVsProgrammer::EncoderBinding::Action::PrefsCart) {
+        proc_.uiSetCartridgeActive(!snap_.ledCart);
+        refreshSnapshot();
+        if (callbacks_.onPatchOrBankChanged)
+            callbacks_.onPatchOrBankChanged();
+        return;
+    }
+    if (b.action == ProphetVsProgrammer::EncoderBinding::Action::ProgTens) {
+        const int next = (proc_.getCurrentProgram() + (stepDir > 0 ? 10 : 90)) % 100;
+        proc_.uiSelectProgram(next);
+        refreshSnapshot();
+        if (callbacks_.onPatchOrBankChanged)
+            callbacks_.onPatchOrBankChanged();
+        return;
+    }
+    if (b.action == ProphetVsProgrammer::EncoderBinding::Action::ProgOnes) {
+        const int next = (proc_.getCurrentProgram() + (stepDir > 0 ? 1 : 99)) % 100;
+        proc_.uiSelectProgram(next);
+        refreshSnapshot();
+        if (callbacks_.onPatchOrBankChanged)
+            callbacks_.onPatchOrBankChanged();
+        return;
+    }
+    if (b.action == ProphetVsProgrammer::EncoderBinding::Action::ProgInit) {
+        proc_.initPatch();
+        refreshSnapshot();
+        return;
+    }
+    if (b.action == ProphetVsProgrammer::EncoderBinding::Action::PrefsDac) {
+        const bool next = !snap_.authenticDac;
+        auto* p = proc_.apvts().getParameter("authenticDac");
+        if (p != nullptr) p->beginChangeGesture();
+        proc_.uiSetAuthenticDac(next, true);
+        if (p != nullptr) p->endChangeGesture();
+        refreshSnapshot();
+        return;
+    }
+    if (b.action == ProphetVsProgrammer::EncoderBinding::Action::Param) {
+        const auto& s = pvsparams::spec(b.paramId);
+        const int cur = snap_.getParamValue(b.paramId);
+        const int next = pvsparams::clampParam(s, cur + stepDir);
+        if (insideActiveGesture) {
+            applyEditorParam(b.paramId, next);
+            return;
+        }
+        applyDiscreteEditorParam(b.paramId, next);
+    }
 }
 
 void ProphetVsPanel::stepEditorParamByWheel(pvsparams::ParamId id, float deltaY, bool fine) {
@@ -2519,7 +2621,7 @@ void ProphetVsPanel::mouseDown(const juce::MouseEvent& e) {
         return;
     }
 
-    // 2. Collapsible Full Parameter Editor Deck (y = 688..1244)
+    // 2. Collapsible Full Parameter Editor Deck (y = 1068..1624)
     if (editorExpanded_ && lp.y >= ProphetVsEditorDeck::kDeckTopY) {
         const int mixPt = editorDeck_.hitTestMixPoint(lp, snap_);
         if (mixPt >= 0) {
@@ -2584,6 +2686,140 @@ void ProphetVsPanel::mouseDown(const juce::MouseEvent& e) {
         dragLastY_ = lp.y;
         dragAccumVal_ = static_cast<float>(snap_.getParamValue(slot.id));
         beginActiveGesture(proc_.apvts().getParameter(s.apvtsId));
+        return;
+    }
+
+    // 2.5. Hardware 3U 19-inch Synth Programmer for Prophet VS above the keyboard (y = 426..804)
+    if (lp.y >= ProphetVsProgrammer::kTopY && lp.y <= ProphetVsProgrammer::kBottomY) {
+        const int potIdx = programmer_.hitTestPot(lp);
+        if (potIdx >= 0) {
+            const auto& pot = programmer_.pots()[static_cast<size_t>(potIdx)];
+            if (menuTrig) {
+                const auto ids = programmer_.menuParamIdsForPot(pot);
+                if (!ids.empty())
+                    openUnifiedParamMenu(ids, pot.hitRect);
+                return;
+            }
+            programmer_.setMode(ProphetVsProgrammer::Mode::Play);
+            programmer_.setFocusedPot(potIdx, snap_);
+            lastVisualHash_ = hashVisualSnapshot(snap_, editorExpanded_, deterministicRender_, programmer_.stateHash());
+            repaint();
+            if (programmer_.peekActive()) {
+                dragProgPot_ = potIdx;
+                dragLastY_ = lp.y;
+                return;
+            }
+            if (programmer_.isPotNameCharActive(pot)) {
+                dragProgPot_ = potIdx;
+                dragLastY_ = lp.y;
+                dragAccumVal_ = static_cast<float>(snap_.editRam[static_cast<size_t>(0x4E + pot.nameCharIdx)] & 31u);
+                return;
+            }
+            const auto pid = programmer_.activeParamForPot(pot);
+            const auto& s = pvsparams::spec(pid);
+            dragProgPot_ = potIdx;
+            dragLastY_ = lp.y;
+            dragAccumVal_ = static_cast<float>(snap_.getParamValue(pid));
+            beginActiveGesture(proc_.apvts().getParameter(s.apvtsId));
+            return;
+        }
+
+        const int btnIdx = programmer_.hitTestButton(lp);
+        if (btnIdx >= 0) {
+            if (menuTrig) {
+                if (programmer_.mode() == ProphetVsProgrammer::Mode::Mod && btnIdx < 4) {
+                    pvsparams::ParamId destId = pvsparams::ParamId::ModLfo1FreqA;
+                    if (programmer_.modDestinationAtColumn(btnIdx, destId))
+                        openUnifiedParamMenu({ pvsparams::spec(destId).apvtsId },
+                                             programmer_.buttons()[static_cast<size_t>(btnIdx)].rect);
+                }
+                return;
+            }
+            heldProgBtn_ = btnIdx;
+            if (programmer_.mode() == ProphetVsProgrammer::Mode::Mod && btnIdx < 4) {
+                pvsparams::ParamId destId = pvsparams::ParamId::ModLfo1FreqA;
+                if (!programmer_.peekActive() && programmer_.modDestinationAtColumn(btnIdx, destId))
+                    applyDiscreteEditorParam(destId, snap_.getParamValue(destId) == 0 ? 1 : 0);
+                repaint();
+                return;
+            }
+            const auto kind = programmer_.buttons()[static_cast<size_t>(btnIdx)].kind;
+            if (kind == ProphetVsProgrammer::ButtonKind::SecondLeft)
+                programmer_.setSecondLeft(!programmer_.secondLeft());
+            if (kind == ProphetVsProgrammer::ButtonKind::SecondRight)
+                programmer_.setSecondRight(!programmer_.secondRight());
+            if (kind == ProphetVsProgrammer::ButtonKind::Peek)
+                programmer_.setPeekActive(!programmer_.peekActive());
+            if (kind == ProphetVsProgrammer::ButtonKind::Arp)
+                programmer_.setMode(programmer_.mode() == ProphetVsProgrammer::Mode::Arp
+                                        ? ProphetVsProgrammer::Mode::Play : ProphetVsProgrammer::Mode::Arp);
+            if (kind == ProphetVsProgrammer::ButtonKind::Prefs)
+                programmer_.setMode(programmer_.mode() == ProphetVsProgrammer::Mode::Prefs
+                                        ? ProphetVsProgrammer::Mode::Play : ProphetVsProgrammer::Mode::Prefs);
+            if (kind == ProphetVsProgrammer::ButtonKind::Program)
+                programmer_.setMode(programmer_.mode() == ProphetVsProgrammer::Mode::Program
+                                        ? ProphetVsProgrammer::Mode::Play : ProphetVsProgrammer::Mode::Program);
+            if (kind == ProphetVsProgrammer::ButtonKind::Mod)
+                programmer_.setMode(programmer_.mode() == ProphetVsProgrammer::Mode::Mod
+                                        ? ProphetVsProgrammer::Mode::Play : ProphetVsProgrammer::Mode::Mod);
+            lastVisualHash_ = hashVisualSnapshot(snap_, editorExpanded_, deterministicRender_, programmer_.stateHash());
+            repaint();
+            return;
+        }
+
+        const int encIdx = programmer_.hitTestEncoder(lp);
+        if (encIdx >= 0) {
+            const auto bindings = programmer_.currentEncoderBindings(snap_);
+            const auto& b = bindings[static_cast<size_t>(encIdx)];
+            if (menuTrig) {
+                if (b.action == ProphetVsProgrammer::EncoderBinding::Action::Param)
+                    openUnifiedParamMenu({ pvsparams::spec(b.paramId).apvtsId },
+                                         programmer_.encoderRects()[static_cast<size_t>(encIdx)]);
+                return;
+            }
+            if (b.action == ProphetVsProgrammer::EncoderBinding::Action::ProgInit && !programmer_.peekActive()) {
+                stepProgrammerEncoder(encIdx, 1, false);
+                return;
+            }
+            dragProgEnc_ = encIdx;
+            dragLastY_ = lp.y;
+            dragProgEncAccum_ = 0.0f;
+            if (!programmer_.peekActive() && b.action == ProphetVsProgrammer::EncoderBinding::Action::Param)
+                beginActiveGesture(proc_.apvts().getParameter(pvsparams::spec(b.paramId).apvtsId));
+            return;
+        }
+
+        const int oledCol = programmer_.hitTestOledColumn(lp);
+        if (oledCol >= 0) {
+            if (programmer_.mode() == ProphetVsProgrammer::Mode::Mod) {
+                pvsparams::ParamId destId = pvsparams::ParamId::ModLfo1FreqA;
+                if (!programmer_.modDestinationAtColumn(oledCol, destId))
+                    return;
+                if (menuTrig) {
+                    openUnifiedParamMenu({ pvsparams::spec(destId).apvtsId }, programmer_.oledRect());
+                    return;
+                }
+                if (!programmer_.peekActive())
+                    applyDiscreteEditorParam(destId, snap_.getParamValue(destId) == 0 ? 1 : 0);
+                return;
+            }
+            const auto bindings = programmer_.currentEncoderBindings(snap_);
+            const auto& b = bindings[static_cast<size_t>(oledCol)];
+            if (menuTrig) {
+                if (b.action == ProphetVsProgrammer::EncoderBinding::Action::Param)
+                    openUnifiedParamMenu({ pvsparams::spec(b.paramId).apvtsId }, programmer_.oledRect());
+                return;
+            }
+            if (b.action == ProphetVsProgrammer::EncoderBinding::Action::Param) {
+                const auto& s = pvsparams::spec(b.paramId);
+                const int cur = snap_.getParamValue(b.paramId);
+                const int next = (cur >= s.maxVal) ? s.minVal : (cur + 1);
+                if (!programmer_.peekActive())
+                    applyDiscreteEditorParam(b.paramId, next);
+                return;
+            }
+            stepProgrammerEncoder(oledCol, 1, false);
+        }
         return;
     }
 
@@ -2719,6 +2955,52 @@ void ProphetVsPanel::mouseDrag(const juce::MouseEvent& e) {
         return;
     }
 
+    if (dragProgPot_ >= 0 && dragProgPot_ < ProphetVsProgrammer::kPotCount) {
+        if (programmer_.peekActive()) {
+            dragLastY_ = lp.y;
+            return;
+        }
+        const auto& pot = programmer_.pots()[static_cast<size_t>(dragProgPot_)];
+        const float dy = dragLastY_ - lp.y;
+        dragLastY_ = lp.y;
+        if (programmer_.isPotNameCharActive(pot)) {
+            dragAccumVal_ = std::clamp(dragAccumVal_ + (dy * (31.0f / 120.0f) * fineScale), 0.0f, 31.0f);
+            const int nextIdx = std::clamp(static_cast<int>(std::lround(dragAccumVal_)), 0, 31);
+            if ((snap_.editRam[static_cast<size_t>(0x4E + pot.nameCharIdx)] & 31u) != static_cast<uint8_t>(nextIdx)) {
+                proc_.uiSetProgramNameChar(pot.nameCharIdx, nextIdx);
+                if (!snapshotOverrideActive_)
+                    snap_ = proc_.getUiSnapshot();
+                lastVisualHash_ = hashVisualSnapshot(snap_, editorExpanded_, deterministicRender_, programmer_.stateHash());
+                repaint();
+            }
+            return;
+        }
+        const auto pid = programmer_.activeParamForPot(pot);
+        const auto& s = pvsparams::spec(pid);
+        const float span = static_cast<float>(std::max(1, s.maxVal - s.minVal));
+        const float sensitivity = (span / 130.0f) * fineScale;
+        dragAccumVal_ = std::clamp(dragAccumVal_ + dy * sensitivity,
+                                   static_cast<float>(s.minVal), static_cast<float>(s.maxVal));
+        applyEditorParam(pid, static_cast<int>(std::lround(dragAccumVal_)));
+        return;
+    }
+
+    if (dragProgEnc_ >= 0 && dragProgEnc_ < ProphetVsProgrammer::kEncoderCount) {
+        const float dy = dragLastY_ - lp.y;
+        dragLastY_ = lp.y;
+        dragProgEncAccum_ += dy * fineScale;
+        constexpr float kPxPerDetent = 9.0f;
+        while (dragProgEncAccum_ >= kPxPerDetent) {
+            dragProgEncAccum_ -= kPxPerDetent;
+            stepProgrammerEncoder(dragProgEnc_, 1, true);
+        }
+        while (dragProgEncAccum_ <= -kPxPerDetent) {
+            dragProgEncAccum_ += kPxPerDetent;
+            stepProgrammerEncoder(dragProgEnc_, -1, true);
+        }
+        return;
+    }
+
     if (dragEditorSlot_ >= 0 && dragEditorSlot_ < static_cast<int>(editorDeck_.controlSlots().size())) {
         const auto& slot = editorDeck_.controlSlots()[static_cast<size_t>(dragEditorSlot_)];
         const auto& s = pvsparams::spec(slot.id);
@@ -2836,6 +3118,12 @@ void ProphetVsPanel::mouseUp(const juce::MouseEvent& e) {
     dragDataSlider_ = false;
     dragEditorSlot_ = -1;
     dragMixPt_ = -1;
+    dragProgPot_ = -1;
+    dragProgEnc_ = -1;
+    if (heldProgBtn_ >= 0) {
+        heldProgBtn_ = -1;
+        repaint();
+    }
 
     if (heldSwitchIdx_ >= 0 && heldSwitchIdx_ < static_cast<int>(switches_.size())) {
         proc_.uiSetButtonHeld(switches_[static_cast<size_t>(heldSwitchIdx_)].id, false);
@@ -2862,6 +3150,30 @@ void ProphetVsPanel::mouseDoubleClick(const juce::MouseEvent& e) {
     endActiveGestures();
     dragEditorSlot_ = -1;
     dragMixPt_ = -1;
+    dragProgPot_ = -1;
+    dragProgEnc_ = -1;
+
+    if (lp.y >= ProphetVsProgrammer::kTopY && lp.y <= ProphetVsProgrammer::kBottomY) {
+        if (programmer_.peekActive())
+            return;
+        const int potIdx = programmer_.hitTestPot(lp);
+        if (potIdx >= 0) {
+            const auto& pot = programmer_.pots()[static_cast<size_t>(potIdx)];
+            if (programmer_.isPotNameCharActive(pot))
+                return;
+            const auto pid = programmer_.activeParamForPot(pot);
+            applyDiscreteEditorParam(pid, pvsparams::spec(pid).defaultVal);
+            return;
+        }
+        const int encIdx = programmer_.hitTestEncoder(lp);
+        if (encIdx >= 0) {
+            const auto bindings = programmer_.currentEncoderBindings(snap_);
+            const auto& b = bindings[static_cast<size_t>(encIdx)];
+            if (b.action == ProphetVsProgrammer::EncoderBinding::Action::Param)
+                applyDiscreteEditorParam(b.paramId, pvsparams::spec(b.paramId).defaultVal);
+        }
+        return;
+    }
 
     if (editorExpanded_ && lp.y >= ProphetVsEditorDeck::kDeckTopY) {
         const int slotIdx = editorDeck_.hitTestParam(lp);
@@ -3004,6 +3316,43 @@ void ProphetVsPanel::mouseWheelMove(const juce::MouseEvent& e, const juce::Mouse
         return;
     }
 
+    if (lp.y >= ProphetVsProgrammer::kTopY && lp.y <= ProphetVsProgrammer::kBottomY) {
+        const int potIdx = programmer_.hitTestPot(lp);
+        if (potIdx >= 0) {
+            const auto& pot = programmer_.pots()[static_cast<size_t>(potIdx)];
+            programmer_.setMode(ProphetVsProgrammer::Mode::Play);
+            programmer_.setFocusedPot(potIdx, snap_);
+            if (programmer_.peekActive()) {
+                lastVisualHash_ = hashVisualSnapshot(snap_, editorExpanded_, deterministicRender_, programmer_.stateHash());
+                repaint();
+                return;
+            }
+            if (programmer_.isPotNameCharActive(pot)) {
+                const int cur = static_cast<int>(snap_.editRam[static_cast<size_t>(0x4E + pot.nameCharIdx)] & 31u);
+                const int next = std::clamp(cur + (wheel.deltaY > 0.0f ? 1 : -1), 0, 31);
+                if (next != cur) {
+                    proc_.uiSetProgramNameChar(pot.nameCharIdx, next);
+                    if (!snapshotOverrideActive_)
+                        snap_ = proc_.getUiSnapshot();
+                    lastVisualHash_ = hashVisualSnapshot(snap_, editorExpanded_, deterministicRender_, programmer_.stateHash());
+                    repaint();
+                }
+                return;
+            }
+            stepEditorParamByWheel(programmer_.activeParamForPot(pot), wheel.deltaY, fine);
+            return;
+        }
+        const int encIdx = programmer_.hitTestEncoder(lp);
+        if (encIdx >= 0) {
+            stepProgrammerEncoder(encIdx, wheel.deltaY > 0.0f ? 1 : -1, false);
+            return;
+        }
+        const int oledCol = programmer_.hitTestOledColumn(lp);
+        if (oledCol >= 0)
+            stepProgrammerEncoder(oledCol, wheel.deltaY > 0.0f ? 1 : -1, false);
+        return;
+    }
+
     if (editorExpanded_ && lp.y >= ProphetVsEditorDeck::kDeckTopY) {
         const int slotIdx = editorDeck_.hitTestParam(lp);
         if (slotIdx >= 0) {
@@ -3014,6 +3363,20 @@ void ProphetVsPanel::mouseWheelMove(const juce::MouseEvent& e, const juce::Mouse
 }
 
 juce::String ProphetVsPanel::getTooltip() {
+    if (hoverProgPot_ >= 0)
+        return programmer_.tooltipForPot(hoverProgPot_);
+    if (hoverProgBtn_ >= 0)
+        return programmer_.tooltipForButton(hoverProgBtn_);
+    if (hoverProgEnc_ >= 0)
+        return programmer_.tooltipForEncoder(hoverProgEnc_, snap_);
+    if (hoverProgOledCol_ >= 0) {
+        if (programmer_.mode() == ProphetVsProgrammer::Mode::Mod) {
+            pvsparams::ParamId destId = pvsparams::ParamId::ModLfo1FreqA;
+            if (programmer_.modDestinationAtColumn(hoverProgOledCol_, destId))
+                return juce::String("OLED: Toggle ") + pvsparams::spec(destId).fullName;
+        }
+        return programmer_.tooltipForEncoder(hoverProgOledCol_, snap_);
+    }
     if (hoverEditorSlot_ >= 0)
         return pvsparams::spec(editorDeck_.controlSlots()[static_cast<size_t>(hoverEditorSlot_)].id).fullName;
     if (hoverSwitch_ >= 0 && static_cast<size_t>(hoverSwitch_) < switches_.size()) {
@@ -3126,9 +3489,25 @@ void ProphetVsPanel::mouseMove(const juce::MouseEvent& e) {
     const bool nextPitch = pitchWheelRect_.expanded(4.0f).contains(lp);
     const bool nextMod = modWheelRect_.expanded(4.0f).contains(lp);
     const bool nextCart = cartPortRect_.expanded(4.0f).contains(lp);
-    const int nextSw = (lp.y >= static_cast<float>(kUtilityH) && lp.y < panelFoldY_) ? hitTestSwitch(lp) : -1;
-    const int nextEdSlot = (editorExpanded_ && lp.y >= ProphetVsEditorDeck::kDeckTopY)
-                         ? editorDeck_.hitTestParam(lp) : -1;
+    int nextSw = -1;
+    if (lp.y >= static_cast<float>(kUtilityH) && lp.y < ProphetVsProgrammer::kTopY)
+        nextSw = hitTestSwitch(lp);
+    const bool inProg = (lp.y >= ProphetVsProgrammer::kTopY && lp.y <= ProphetVsProgrammer::kBottomY);
+    int nextProgPot = -1;
+    if (inProg)
+        nextProgPot = programmer_.hitTestPot(lp);
+    int nextProgBtn = -1;
+    if (inProg && nextProgPot < 0)
+        nextProgBtn = programmer_.hitTestButton(lp);
+    int nextProgEnc = -1;
+    if (inProg && nextProgPot < 0 && nextProgBtn < 0)
+        nextProgEnc = programmer_.hitTestEncoder(lp);
+    int nextProgOled = -1;
+    if (inProg && nextProgPot < 0 && nextProgBtn < 0 && nextProgEnc < 0)
+        nextProgOled = programmer_.hitTestOledColumn(lp);
+    int nextEdSlot = -1;
+    if (editorExpanded_ && lp.y >= ProphetVsEditorDeck::kDeckTopY)
+        nextEdSlot = editorDeck_.hitTestParam(lp);
 
     // Gate hover repaints strictly on hover-state transitions.
     const bool changed = (nextTop != hoverTopAction_) || (nextStep != hoverPatchStep_)
@@ -3137,7 +3516,9 @@ void ProphetVsPanel::mouseMove(const juce::MouseEvent& e) {
         || (nextBal != hoverBalance_) || (nextVol != hoverMasterVol_)
         || (nextData != hoverDataSlider_) || (nextPitch != hoverPitchWheel_)
         || (nextMod != hoverModWheel_) || (nextCart != hoverCartPort_)
-        || (nextSw != hoverSwitch_) || (nextEdSlot != hoverEditorSlot_);
+        || (nextSw != hoverSwitch_) || (nextProgPot != hoverProgPot_)
+        || (nextProgBtn != hoverProgBtn_) || (nextProgEnc != hoverProgEnc_)
+        || (nextProgOled != hoverProgOledCol_) || (nextEdSlot != hoverEditorSlot_);
 
     if (!changed)
         return;
@@ -3155,6 +3536,10 @@ void ProphetVsPanel::mouseMove(const juce::MouseEvent& e) {
     hoverModWheel_ = nextMod;
     hoverCartPort_ = nextCart;
     hoverSwitch_ = nextSw;
+    hoverProgPot_ = nextProgPot;
+    hoverProgBtn_ = nextProgBtn;
+    hoverProgEnc_ = nextProgEnc;
+    hoverProgOledCol_ = nextProgOled;
     hoverEditorSlot_ = nextEdSlot;
     repaint();
 }
@@ -3164,7 +3549,8 @@ void ProphetVsPanel::mouseExit(const juce::MouseEvent&) {
         || hoverBankBtn_ || hoverPatchBanner_ || hoverEditorToggle_
         || hoverJoystick_ || hoverBalance_ || hoverMasterVol_ || hoverDataSlider_
         || hoverPitchWheel_ || hoverModWheel_ || hoverCartPort_
-        || (hoverSwitch_ >= 0) || (hoverEditorSlot_ >= 0);
+        || (hoverSwitch_ >= 0) || (hoverProgPot_ >= 0) || (hoverProgBtn_ >= 0)
+        || (hoverProgEnc_ >= 0) || (hoverProgOledCol_ >= 0) || (hoverEditorSlot_ >= 0);
     if (!hadHover)
         return;
 
@@ -3181,6 +3567,10 @@ void ProphetVsPanel::mouseExit(const juce::MouseEvent&) {
     hoverModWheel_ = false;
     hoverCartPort_ = false;
     hoverSwitch_ = -1;
+    hoverProgPot_ = -1;
+    hoverProgBtn_ = -1;
+    hoverProgEnc_ = -1;
+    hoverProgOledCol_ = -1;
     hoverEditorSlot_ = -1;
     repaint();
 }

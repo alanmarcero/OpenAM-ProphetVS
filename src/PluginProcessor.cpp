@@ -1755,6 +1755,17 @@ void OpenAmProphetVsProcessor::drainUiCommandsLocked() {
                     applySynthParamLocked(static_cast<pvsparams::ParamId>(cmd.i1), cmd.i2);
                 break;
             }
+            case UiCmd::Type::SetProgramNameChar: {
+                const int charIdx = std::clamp(cmd.i1, 0, 7);
+                const uint8_t enc = static_cast<uint8_t>(std::clamp(cmd.i2, 0, 31));
+                std::for_each(boards_.begin(), boards_.end(), [charIdx, enc](const auto& target) {
+                    auto buf = target->captureEditBuffer();
+                    buf[static_cast<size_t>(0x4E + charIdx)] = enc;
+                    target->restoreEditBuffer(buf);
+                });
+                patchDirty_.store(true, std::memory_order_relaxed);
+                break;
+            }
         }
     }
 }
@@ -2809,6 +2820,24 @@ void OpenAmProphetVsProcessor::uiSetSynthParam(pvsparams::ParamId id, int rawVal
         snap.mixEnvY[static_cast<size_t>(static_cast<int>(id) - static_cast<int>(pvsparams::ParamId::MixY0))] = std::clamp(float(clamped) / 63.0f, -1.0f, 1.0f);
     snapshotBuf_.publish(snap);
 
+    patchDirty_.store(true, std::memory_order_relaxed);
+    lastSession_.markDirty();
+}
+
+void OpenAmProphetVsProcessor::uiSetProgramNameChar(int charIdx0to7, int alphaIdx0to31) {
+    static constexpr const char* kAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ12345 ";
+    const int cIdx = std::clamp(charIdx0to7, 0, 7);
+    const int aIdx = std::clamp(alphaIdx0to31, 0, 31);
+    enqueueCmd({ UiCmd::Type::SetProgramNameChar, cIdx, aIdx, 0.0f, 0.0f });
+    auto snap = snapshotBuf_.read();
+    snap.editRam[static_cast<size_t>(0x4E + cIdx)] = static_cast<uint8_t>(aIdx);
+    int k = 0;
+    while (k < 8) {
+        snap.programName[k] = kAlphabet[snap.editRam[static_cast<size_t>(0x4E + k)] & 31u];
+        ++k;
+    }
+    snap.programName[8] = '\0';
+    snapshotBuf_.publish(snap);
     patchDirty_.store(true, std::memory_order_relaxed);
     lastSession_.markDirty();
 }

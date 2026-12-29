@@ -156,6 +156,9 @@ OpenAmProphetVsProcessor::UiSnapshot makeDemoSnapshot(OpenAmProphetVsProcessor& 
     snap.pitchWheel = 0.0f;
     snap.heldNotes.fill(false);
     if (filterMode) {
+        snap.paramValues[static_cast<size_t>(pvsparams::ParamId::FilterCutoff)] = 68;
+        snap.paramValues[static_cast<size_t>(pvsparams::ParamId::FilterRes)]    = 26;
+        snap.paramValues[static_cast<size_t>(pvsparams::ParamId::FilterEnvAmt)] = 42;
         snap.heldNotes[48] = true;
         snap.heldNotes[55] = true;
         snap.heldNotes[64] = true;
@@ -422,6 +425,446 @@ bool runUiVerificationSuite() {
             return fail("Faceplate control gesture error: " + gErr);
     }
     std::cout << "  [PASS] All 143 Editor Deck + faceplate controls passed 1:1 GestureRecorder sweep.\n";
+
+    // -------------------------------------------------------------------------
+    // 3.5. 3U Hardware Synth Programmer Above Keyboard: Geometry + All-143 Param Sweep
+    // -------------------------------------------------------------------------
+    {
+        auto& prog = panel.programmer();
+        const auto& pots = prog.pots();
+        const auto& btns = prog.buttons();
+        const auto& encs = prog.encoderRects();
+        const auto progChassis = prog.chassisRect();
+        const auto oledR = prog.oledRect();
+
+        if (pots.size() != 45u || btns.size() != 7u || encs.size() != 4u)
+            return fail("Unexpected programmer control counts");
+
+        // Verify programmer chassis does not overlap upper 51 switches, faceplate controls, wheels, keybed, or Editor Deck
+        size_t swIdx = 0;
+        while (swIdx < switches.size()) {
+            if (progChassis.intersects(switches[swIdx].rect))
+                return fail("Programmer chassis overlaps upper switch " + std::to_string(swIdx));
+            ++swIdx;
+        }
+        size_t fpIdx = 0;
+        while (fpIdx < faceplateRegions.size()) {
+            if (progChassis.intersects(faceplateRegions[fpIdx].second))
+                return fail(std::string("Programmer chassis overlaps ") + faceplateRegions[fpIdx].first);
+            ++fpIdx;
+        }
+        if (progChassis.getBottom() >= deck.kDeckTopY)
+            return fail("Programmer chassis overlaps Editor Deck");
+
+        // Verify zero internal overlaps among all 45 pots, 7 buttons, 4 encoders, and OLED display
+        size_t pA = 0;
+        while (pA < pots.size()) {
+            if (!prog.faceplateRect().contains(pots[pA].hitRect))
+                return fail("Programmer pot " + std::to_string(pA) + " outside faceplate");
+            if (pots[pA].hitRect.intersects(oledR))
+                return fail("Programmer pot " + std::to_string(pA) + " overlaps OLED");
+            size_t pB = pA + 1;
+            while (pB < pots.size()) {
+                if (pots[pA].hitRect.intersects(pots[pB].hitRect))
+                    return fail("Programmer pot overlap: " + std::to_string(pA) + " vs " + std::to_string(pB));
+                ++pB;
+            }
+            size_t bI = 0;
+            while (bI < btns.size()) {
+                if (pots[pA].hitRect.intersects(btns[bI].rect))
+                    return fail("Programmer pot " + std::to_string(pA) + " overlaps button " + std::to_string(bI));
+                ++bI;
+            }
+            size_t eI = 0;
+            while (eI < encs.size()) {
+                if (pots[pA].hitRect.intersects(encs[eI]))
+                    return fail("Programmer pot " + std::to_string(pA) + " overlaps encoder " + std::to_string(eI));
+                ++eI;
+            }
+            ++pA;
+        }
+        size_t bA = 0;
+        while (bA < btns.size()) {
+            if (btns[bA].rect.intersects(oledR))
+                return fail("Programmer button " + std::to_string(bA) + " overlaps OLED");
+            size_t bB = bA + 1;
+            while (bB < btns.size()) {
+                if (btns[bA].rect.intersects(btns[bB].rect))
+                    return fail("Programmer button overlap: " + std::to_string(bA) + " vs " + std::to_string(bB));
+                ++bB;
+            }
+            ++bA;
+        }
+        size_t eA = 0;
+        while (eA < encs.size()) {
+            if (encs[eA].intersects(oledR))
+                return fail("Programmer encoder " + std::to_string(eA) + " overlaps OLED");
+            size_t eB = eA + 1;
+            while (eB < encs.size()) {
+                if (encs[eA].intersects(encs[eB]))
+                    return fail("Programmer encoder overlap: " + std::to_string(eA) + " vs " + std::to_string(eB));
+                ++eB;
+            }
+            ++eA;
+        }
+
+        // Reset programmer to Play mode, layers off, PEEK off, and record every gesture across all 143 params
+        prog.setMode(pvsui::ProphetVsProgrammer::Mode::Play);
+        prog.setSecondLeft(false);
+        prog.setSecondRight(false);
+        prog.setPeekActive(false);
+        prog.setEnvLoopGroup(0);
+        prog.setArpPage(0);
+        prog.setModSource(0);
+        prog.setModPage(0);
+        panel.setEditorExpanded(false);
+        panel.setSize(pvsui::ProphetVsPanel::kLogicalW, pvsui::ProphetVsPanel::kCompactH);
+        gestures.reset();
+
+        std::set<uint16_t> progVerified;
+        auto clickAt = [&](juce::Point<float> pt) {
+            const juce::ModifierKeys leftMods(juce::ModifierKeys::leftButtonModifier);
+            panel.mouseDown(makeSynthMouse(panel, pt, leftMods));
+            panel.mouseUp(makeSynthMouse(panel, pt, leftMods));
+        };
+        auto wheelAt = [&](juce::Point<float> pt, float dy) {
+            juce::MouseWheelDetails wd{};
+            wd.deltaY = dy;
+            panel.mouseWheelMove(makeSynthMouse(panel, pt, juce::ModifierKeys()), wd);
+        };
+        auto dragPotAndVerify = [&](int potIdx, pvsparams::ParamId expectedId) -> bool {
+            const auto& pot = pots[static_cast<size_t>(potIdx)];
+            const auto& sp = pvsparams::spec(expectedId);
+            const int before = proc.getUiSnapshot().getParamValue(expectedId);
+            float dragDy = -52.0f;
+            if (before >= sp.maxVal)
+                dragDy = 52.0f;
+            const juce::ModifierKeys leftMods(juce::ModifierKeys::leftButtonModifier);
+            const juce::ModifierKeys shiftLeft(juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::shiftModifier);
+            panel.mouseDown(makeSynthMouse(panel, pot.center, leftMods));
+            panel.mouseDrag(makeSynthMouse(panel, { pot.center.x, pot.center.y + dragDy }, leftMods));
+            panel.mouseDrag(makeSynthMouse(panel, { pot.center.x, pot.center.y + dragDy * 1.25f }, shiftLeft));
+            panel.mouseUp(makeSynthMouse(panel, { pot.center.x, pot.center.y + dragDy * 1.25f }, leftMods));
+            const int after = proc.getUiSnapshot().getParamValue(expectedId);
+            const int apvtsNow = juce::roundToInt(proc.apvts().getRawParameterValue(sp.apvtsId)->load());
+            if (after == before || apvtsNow != after)
+                return false;
+            progVerified.insert(static_cast<uint16_t>(expectedId));
+            return true;
+        };
+        auto stepEncAndVerify = [&](int encIdx, pvsparams::ParamId expectedId, bool useDrag) -> bool {
+            const auto& sp = pvsparams::spec(expectedId);
+            const int before = proc.getUiSnapshot().getParamValue(expectedId);
+            const auto c = encs[static_cast<size_t>(encIdx)].getCentre();
+            float dir = 1.0f;
+            if (before >= sp.maxVal)
+                dir = -1.0f;
+            if (!useDrag)
+                wheelAt(c, dir);
+            if (useDrag) {
+                const float dy = -dir * 16.0f;
+                const juce::ModifierKeys leftMods(juce::ModifierKeys::leftButtonModifier);
+                panel.mouseDown(makeSynthMouse(panel, c, leftMods));
+                panel.mouseDrag(makeSynthMouse(panel, { c.x, c.y + dy }, leftMods));
+                panel.mouseUp(makeSynthMouse(panel, { c.x, c.y + dy }, leftMods));
+            }
+            const int after = proc.getUiSnapshot().getParamValue(expectedId);
+            const int apvtsNow = juce::roundToInt(proc.apvts().getRawParameterValue(sp.apvtsId)->load());
+            if (after == before || apvtsNow != after)
+                return false;
+            progVerified.insert(static_cast<uint16_t>(expectedId));
+            return true;
+        };
+
+        // Pass A: All 45 primary pots + paired Play-mode encoders
+        size_t pi = 0;
+        while (pi < pots.size()) {
+            const auto& pot = pots[pi];
+            const auto primId = pot.primaryId;
+            if (!dragPotAndVerify(static_cast<int>(pi), primId))
+                return fail(std::string("Programmer primary pot failed on ") + pvsparams::spec(primId).apvtsId);
+
+            if (primId == pvsparams::ParamId::OscAFine && !stepEncAndVerify(2, pvsparams::ParamId::OscACoarse, true))
+                return fail("Programmer Encoder 3 drag failed on oscACoarse");
+            if (primId == pvsparams::ParamId::OscBFine && !stepEncAndVerify(2, pvsparams::ParamId::OscBCoarse, false))
+                return fail("Programmer Encoder 3 wheel failed on oscBCoarse");
+            if (primId == pvsparams::ParamId::OscCFine && !stepEncAndVerify(2, pvsparams::ParamId::OscCCoarse, true))
+                return fail("Programmer Encoder 3 drag failed on oscCCoarse");
+            if (primId == pvsparams::ParamId::OscDFine && !stepEncAndVerify(2, pvsparams::ParamId::OscDCoarse, false))
+                return fail("Programmer Encoder 3 wheel failed on oscDCoarse");
+            if (primId == pvsparams::ParamId::FilRate4 && !stepEncAndVerify(2, pvsparams::ParamId::FilRate4A, false))
+                return fail("Programmer Encoder 3 failed on filRate4A");
+            if (primId == pvsparams::ParamId::AmpRate4 && !stepEncAndVerify(2, pvsparams::ParamId::AmpRate4A, true))
+                return fail("Programmer Encoder 3 failed on ampRate4A");
+            if (primId == pvsparams::ParamId::DoubleDelay && !stepEncAndVerify(2, pvsparams::ParamId::DoubleDetune, false))
+                return fail("Programmer Encoder 3 failed on doubleDetune");
+            if (primId == pvsparams::ParamId::ChorusRate && !stepEncAndVerify(1, pvsparams::ParamId::ChorusMode, false))
+                return fail("Programmer Encoder 2 failed on chorusMode");
+            if (primId == pvsparams::ParamId::ProgramVol) {
+                if (!stepEncAndVerify(1, pvsparams::ParamId::SplitPoint, false))
+                    return fail("Programmer Encoder 2 failed on splitPoint");
+                if (!stepEncAndVerify(2, pvsparams::ParamId::KbMode, false))
+                    return fail("Programmer Encoder 3 failed on kbMode");
+            }
+            if (pot.loopRepeatSelector) {
+                if (!stepEncAndVerify(3, pvsparams::ParamId::FilRepeat, false))
+                    return fail("Programmer Encoder 4 failed on filRepeat");
+                // Step Encoder 1 -> Amp Env (group 1)
+                wheelAt(encs[0].getCentre(), 1.0f);
+                if (!dragPotAndVerify(static_cast<int>(pi), pvsparams::ParamId::AmpLoop)
+                    || !stepEncAndVerify(3, pvsparams::ParamId::AmpRepeat, false))
+                    return fail("Programmer Amp Loop/Repeat failed");
+                // Step Encoder 1 -> Mix Env (group 2)
+                wheelAt(encs[0].getCentre(), 1.0f);
+                if (!dragPotAndVerify(static_cast<int>(pi), pvsparams::ParamId::MixLoop)
+                    || !stepEncAndVerify(3, pvsparams::ParamId::MixRepeat, false))
+                    return fail("Programmer Mix Loop/Repeat failed");
+                // Step Encoder 1 -> back to Filter Env (group 0)
+                wheelAt(encs[0].getCentre(), 1.0f);
+            }
+            ++pi;
+        }
+
+        // Pass B: 2ND L layer (Mix Env X0..X4, Y0..Y4, Rate 1..4, and Encoder 3 Rate 4A)
+        clickAt(btns[0].rect.getCentre());
+        if (!prog.secondLeft())
+            return fail("Clicking 2ND L button did not activate secondLeft");
+        pi = 0;
+        while (pi < pots.size()) {
+            const auto& pot = pots[pi];
+            if (!pot.rightSide && pot.secAction == pvsui::ProphetVsProgrammer::SecondaryAction::Param) {
+                if (!dragPotAndVerify(static_cast<int>(pi), pot.secondaryId))
+                    return fail(std::string("Programmer 2ND L pot failed on ") + pvsparams::spec(pot.secondaryId).apvtsId);
+                if (pot.secondaryId == pvsparams::ParamId::MixRate4
+                    && !stepEncAndVerify(2, pvsparams::ParamId::MixRate4A, false))
+                    return fail("Programmer 2ND L Encoder 3 failed on mixRate4A");
+            }
+            ++pi;
+        }
+        clickAt(btns[0].rect.getCentre());
+        if (prog.secondLeft())
+            return fail("Clicking 2ND L button again did not deactivate secondLeft");
+
+        // Pass C: 2ND R layer (Voice Pan 1..8, Link Program, and 8-char Program Name editing)
+        clickAt(btns[3].rect.getCentre());
+        if (!prog.secondRight())
+            return fail("Clicking 2ND R button did not activate secondRight");
+        const std::array<int, 8> targetNameIdx = { 14, 15, 4, 13, 0, 12, 21, 18 }; // "OPENAMVS"
+        pi = 0;
+        while (pi < pots.size()) {
+            const auto& pot = pots[pi];
+            if (pot.rightSide && pot.secAction == pvsui::ProphetVsProgrammer::SecondaryAction::Param) {
+                if (!dragPotAndVerify(static_cast<int>(pi), pot.secondaryId))
+                    return fail(std::string("Programmer 2ND R pot failed on ") + pvsparams::spec(pot.secondaryId).apvtsId);
+            }
+            if (pot.rightSide && pot.secAction == pvsui::ProphetVsProgrammer::SecondaryAction::NameChar) {
+                // Drag down to 'A' (0), then scroll wheel up to targetNameIdx[nameCharIdx]
+                const juce::ModifierKeys leftMods(juce::ModifierKeys::leftButtonModifier);
+                panel.mouseDown(makeSynthMouse(panel, pot.center, leftMods));
+                panel.mouseDrag(makeSynthMouse(panel, { pot.center.x, pot.center.y + 160.0f }, leftMods));
+                panel.mouseUp(makeSynthMouse(panel, { pot.center.x, pot.center.y + 160.0f }, leftMods));
+                int steps = 0;
+                const int want = targetNameIdx[static_cast<size_t>(pot.nameCharIdx)];
+                while (steps < want) {
+                    wheelAt(pot.center, 1.0f);
+                    ++steps;
+                }
+            }
+            ++pi;
+        }
+        pumpAudio(proc, 4);
+        if (std::string(proc.getUiSnapshot().programName) != "OPENAMVS")
+            return fail(std::string("Programmer 2ND R Name 1-8 pots expected 'OPENAMVS', got '")
+                        + proc.getUiSnapshot().programName + "'");
+        clickAt(btns[3].rect.getCentre());
+        if (prog.secondRight())
+            return fail("Clicking 2ND R button again did not deactivate secondRight");
+
+        // Pass D: ARP mode (4 pages x Encoders 2..4 covering all 10 Arp parameters)
+        clickAt(btns[1].rect.getCentre());
+        if (prog.mode() != pvsui::ProphetVsProgrammer::Mode::Arp)
+            return fail("Clicking ARP button did not enter Mode::Arp");
+        int arpPg = 0;
+        while (arpPg < 4) {
+            const auto bindings = prog.currentEncoderBindings(proc.getUiSnapshot());
+            int ei = 1;
+            while (ei < 4) {
+                if (bindings[static_cast<size_t>(ei)].action == pvsui::ProphetVsProgrammer::EncoderBinding::Action::Param) {
+                    if (!stepEncAndVerify(ei, bindings[static_cast<size_t>(ei)].paramId, false))
+                        return fail(std::string("Programmer ARP encoder failed on ")
+                                    + pvsparams::spec(bindings[static_cast<size_t>(ei)].paramId).apvtsId);
+                }
+                ++ei;
+            }
+            if (arpPg < 3)
+                wheelAt(encs[0].getCentre(), 1.0f);
+            ++arpPg;
+        }
+
+        // Pass E: MOD mode (all 7 sources x all 49 Mod Matrix routing bits via top soft-buttons & OLED columns)
+        clickAt(btns[6].rect.getCentre());
+        if (prog.mode() != pvsui::ProphetVsProgrammer::Mode::Mod)
+            return fail("Clicking electric-blue MOD button did not enter Mode::Mod");
+        prog.setModSource(0);
+        prog.setModPage(0);
+        int src = 0;
+        while (src < 7) {
+            prog.setModPage(0);
+            int pg = 0;
+            while (pg < 4) {
+                int colIdx = 0;
+                bool anyOnPage = false;
+                while (colIdx < 4) {
+                    pvsparams::ParamId destId = pvsparams::ParamId::ModLfo1FreqA;
+                    if (prog.modDestinationAtColumn(colIdx, destId)) {
+                        anyOnPage = true;
+                        const int before = proc.getUiSnapshot().getParamValue(destId);
+                        juce::Point<float> targetPt = btns[static_cast<size_t>(colIdx)].rect.getCentre();
+                        if ((colIdx & 1) != 0) {
+                            const float colW = oledR.getWidth() * 0.25f;
+                            targetPt = { oledR.getX() + (static_cast<float>(colIdx) + 0.5f) * colW, oledR.getCentreY() };
+                        }
+                        clickAt(targetPt);
+                        const int after = proc.getUiSnapshot().getParamValue(destId);
+                        const int apvtsNow = juce::roundToInt(
+                            proc.apvts().getRawParameterValue(pvsparams::spec(destId).apvtsId)->load());
+                        if (after == before || apvtsNow != after)
+                            return fail(std::string("Programmer MOD toggle failed on ") + pvsparams::spec(destId).apvtsId);
+                        progVerified.insert(static_cast<uint16_t>(destId));
+                    }
+                    ++colIdx;
+                }
+                if (!anyOnPage)
+                    break;
+                const int prevPg = prog.modPage();
+                wheelAt(encs[3].getCentre(), 1.0f);
+                if (prog.modPage() == prevPg)
+                    break;
+                ++pg;
+            }
+            if (src < 6)
+                wheelAt(encs[1].getCentre(), 1.0f);
+            ++src;
+        }
+        clickAt(btns[6].rect.getCentre());
+        if (prog.mode() != pvsui::ProphetVsProgrammer::Mode::Play)
+            return fail("Clicking MOD button again did not return to Mode::Play");
+
+        // Assert EVERY SINGLE ONE of the 143 synthesis & modulation parameters was verified via the programmer!
+        uint16_t checkId = 0;
+        while (checkId < pvsparams::kParamCount) {
+            if (progVerified.find(checkId) == progVerified.end())
+                return fail(std::string("Programmer missed parameter ")
+                            + pvsparams::spec(static_cast<pvsparams::ParamId>(checkId)).apvtsId);
+            ++checkId;
+        }
+        std::string progGestureErr;
+        if (!gestures.allBalanced(progGestureErr))
+            return fail("Programmer 143-parameter sweep gesture mismatch: " + progGestureErr);
+
+        // Non-destructive PEEK mode: inspects pots/encoders without altering values or emitting gestures
+        clickAt(btns[2].rect.getCentre());
+        if (!prog.peekActive())
+            return fail("Clicking PEEK button did not enable peekActive");
+        const auto snapBeforePeek = proc.getUiSnapshot().paramValues;
+        gestures.reset();
+        {
+            const juce::ModifierKeys leftMods(juce::ModifierKeys::leftButtonModifier);
+            panel.mouseDown(makeSynthMouse(panel, pots[21].center, leftMods));
+            panel.mouseDrag(makeSynthMouse(panel, { pots[21].center.x, pots[21].center.y - 60.0f }, leftMods));
+            panel.mouseUp(makeSynthMouse(panel, { pots[21].center.x, pots[21].center.y - 60.0f }, leftMods));
+            wheelAt(pots[0].center, 1.0f);
+            wheelAt(encs[3].getCentre(), 1.0f);
+            panel.mouseDoubleClick(makeSynthMouse(panel, pots[21].center, leftMods, 2));
+        }
+        if (prog.focusedPot() != 0)
+            return fail("PEEK mode wheel did not focus pot 0 on OLED");
+        if (proc.getUiSnapshot().paramValues != snapBeforePeek || !gestures.stats_.empty())
+            return fail("PEEK mode mutated a parameter or emitted a host gesture");
+        clickAt(btns[2].rect.getCentre());
+        if (prog.peekActive())
+            return fail("Clicking PEEK button again did not disable peekActive");
+
+        // PROGRAM & PREFS modes via endless encoders
+        clickAt(btns[5].rect.getCentre());
+        if (prog.mode() != pvsui::ProphetVsProgrammer::Mode::Program)
+            return fail("Clicking PROGRAM button did not enter Mode::Program");
+        const int progBefore = proc.getCurrentProgram();
+        wheelAt(encs[1].getCentre(), 1.0f); // +10
+        wheelAt(encs[2].getCentre(), 1.0f); // +1
+        if (proc.getCurrentProgram() != (progBefore + 11) % 100)
+            return fail("Programmer PROGRAM mode x10 / x1 encoders failed");
+
+        clickAt(btns[4].rect.getCentre());
+        if (prog.mode() != pvsui::ProphetVsProgrammer::Mode::Prefs)
+            return fail("Clicking PREFS button did not enter Mode::Prefs");
+        gestures.reset();
+        const bool dacBefore = proc.getUiSnapshot().authenticDac;
+        wheelAt(encs[2].getCentre(), 1.0f);
+        if (proc.getUiSnapshot().authenticDac == dacBefore || !gestures.allBalanced(progGestureErr))
+            return fail("Programmer PREFS DAC encoder failed or unbalanced gesture");
+        clickAt(btns[4].rect.getCentre());
+
+        // Double-click reset on programmer pot + Right-click / Alt-click unified menu + Hover tooltips
+        proc.uiSetSynthParam(pvsparams::ParamId::FilterCutoff, 17, true);
+        panel.refreshSnapshot();
+        gestures.reset();
+        panel.mouseDoubleClick(makeSynthMouse(panel, pots[21].center,
+                                              juce::ModifierKeys::leftButtonModifier, 2));
+        if (proc.getUiSnapshot().getParamValue(pvsparams::ParamId::FilterCutoff)
+                != pvsparams::spec(pvsparams::ParamId::FilterCutoff).defaultVal
+            || gestures.getStats("filterCutoff").begins != 1
+            || gestures.getStats("filterCutoff").ends != 1)
+            return fail("Programmer pot double-click reset failed");
+
+        juce::PopupMenu::dismissAllActiveMenus();
+        const auto valsBeforeMenu = proc.getUiSnapshot().paramValues;
+        const int menusBeforeProg = panel.openMenuCountForTesting();
+        panel.mouseDown(makeSynthMouse(panel, pots[21].center, juce::ModifierKeys::rightButtonModifier));
+        panel.mouseDown(makeSynthMouse(panel, encs[3].getCentre(),
+                                       juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier));
+        if (panel.openMenuCountForTesting() != menusBeforeProg + 2
+            || proc.getUiSnapshot().paramValues != valsBeforeMenu)
+            return fail("Programmer right-click / Alt-click menu failed or mutated values");
+        juce::PopupMenu::dismissAllActiveMenus();
+
+        // Hover tooltip coverage across all 45 pots, 7 buttons, 4 encoders, and 4 OLED columns
+        size_t ti = 0;
+        while (ti < pots.size()) {
+            panel.mouseMove(makeSynthMouse(panel, pots[ti].center, juce::ModifierKeys()));
+            if (panel.getTooltip().isEmpty())
+                return fail("Missing tooltip on programmer pot " + std::to_string(ti));
+            ++ti;
+        }
+        ti = 0;
+        while (ti < btns.size()) {
+            panel.mouseMove(makeSynthMouse(panel, btns[ti].rect.getCentre(), juce::ModifierKeys()));
+            if (panel.getTooltip().isEmpty())
+                return fail("Missing tooltip on programmer button " + std::to_string(ti));
+            ++ti;
+        }
+        ti = 0;
+        while (ti < encs.size()) {
+            panel.mouseMove(makeSynthMouse(panel, encs[ti].getCentre(), juce::ModifierKeys()));
+            if (panel.getTooltip().isEmpty())
+                return fail("Missing tooltip on programmer encoder " + std::to_string(ti));
+            ++ti;
+        }
+        ti = 0;
+        while (ti < 4u) {
+            const float colW = oledR.getWidth() * 0.25f;
+            panel.mouseMove(makeSynthMouse(panel,
+                                           { oledR.getX() + (static_cast<float>(ti) + 0.5f) * colW, oledR.getCentreY() },
+                                           juce::ModifierKeys()));
+            if (panel.getTooltip().isEmpty())
+                return fail("Missing tooltip on programmer OLED column " + std::to_string(ti));
+            ++ti;
+        }
+
+        panel.setEditorExpanded(true);
+        panel.setSize(pvsui::ProphetVsPanel::kLogicalW, pvsui::ProphetVsPanel::kExpandedH);
+    }
+    std::cout << "  [PASS] 3U Synth Programmer: all 143/143 params, 8-char Name, PEEK, ARP, MOD, menus & tooltips verified.\n";
 
     // -------------------------------------------------------------------------
     // 4. Unified "Lock Param" Protection Across Program/Bank/Init/Randomize/SysEx
@@ -1560,6 +2003,7 @@ int main(int argc, char** argv) {
     bool testUi = false;
     float scale = 1.0f;
     juce::String outPath;
+    std::string progMode;
 
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -1569,6 +2013,7 @@ int main(int argc, char** argv) {
         if (arg == "--filter") { filterMode = true; continue; }
         if (arg == "--settings-hw") { settingsHw = true; continue; }
         if (arg == "--test-ui" || arg == "--verify-ui") { testUi = true; continue; }
+        if (arg == "--prog-mode" && i + 1 < argc) { progMode = argv[++i]; continue; }
         if (arg == "--scale" && i + 1 < argc) { scale = std::stof(argv[++i]); continue; }
         if (arg == "--out" && i + 1 < argc) { outPath = argv[++i]; continue; }
     }
@@ -1605,8 +2050,23 @@ int main(int argc, char** argv) {
     editor->setSize(outW, outH);
     editor->panel().setDeterministicRenderMode(true);
 
-    if (demoMode)
+    if (demoMode) {
+        if (filterMode)
+            editor->panel().programmer().setFocusedPot(21, proc.getUiSnapshot());
         editor->panel().setSnapshotOverride(makeDemoSnapshot(proc, filterMode));
+    }
+    if (progMode == "2ndl") {
+        editor->panel().programmer().setSecondLeft(true);
+        editor->panel().programmer().setFocusedPot(0, proc.getUiSnapshot());
+    }
+    if (progMode == "2ndr") {
+        editor->panel().programmer().setSecondRight(true);
+        editor->panel().programmer().setFocusedPot(29, proc.getUiSnapshot());
+    }
+    if (progMode == "arp")
+        editor->panel().programmer().setMode(pvsui::ProphetVsProgrammer::Mode::Arp);
+    if (progMode == "mod")
+        editor->panel().programmer().setMode(pvsui::ProphetVsProgrammer::Mode::Mod);
     if (settingsHw) {
         editor->setSettingsOverlayVisible(true);
         std::function<void(juce::Component&)> selectHwTab = [&](juce::Component& c) {

@@ -9,12 +9,12 @@
 
 namespace pvsui {
 
-// Collapsible Prophet VS-styled Full Parameter Editor Deck (y = 688..1244 in 1440-wide canvas).
+// Collapsible Prophet VS-styled Full Parameter Editor Deck (y = 1068..1624 in 1440-wide canvas).
 // Exposes all 143 OS r1.2 synthesis & modulation parameters ($C000..$C073) beneath the 61-key keybed.
 class ProphetVsEditorDeck {
 public:
-    static constexpr float kDeckTopY    = 688.0f;
-    static constexpr float kDeckBottomY = 1244.0f;
+    static constexpr float kDeckTopY    = 1068.0f;
+    static constexpr float kDeckBottomY = 1624.0f;
     static constexpr float kDeckHeight  = kDeckBottomY - kDeckTopY;
 
     struct ControlSlot {

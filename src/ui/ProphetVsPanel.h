@@ -3,6 +3,7 @@
 #include "PluginProcessor.h"
 #include "ProphetVsEditorDeck.h"
 #include "ProphetVsLook.h"
+#include "ProphetVsProgrammer.h"
 #include "suite/AnalogUnisonStrip.h"
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <array>
@@ -19,8 +20,8 @@ class ProphetVsPanel : public juce::Component, public juce::TooltipClient, priva
 public:
     static constexpr int kLogicalW   = 1440;
     static constexpr int kUtilityH   = 34;
-    static constexpr int kCompactH   = 688;
-    static constexpr int kExpandedH  = 1244;
+    static constexpr int kCompactH   = 1068;
+    static constexpr int kExpandedH  = 1624;
     static constexpr int kLogicalH   = kExpandedH;
     static constexpr int kSwitchCount = 51;
 
@@ -73,6 +74,8 @@ public:
     void syncQwertyKeys(const std::function<bool(int)>& isKeyDownFn, juce::ModifierKeys mods);
 
     // Geometry & test inspection hooks.
+    const ProphetVsProgrammer& programmer() const noexcept { return programmer_; }
+    ProphetVsProgrammer& programmer() noexcept { return programmer_; }
     const ProphetVsEditorDeck& editorDeck() const noexcept { return editorDeck_; }
     const std::vector<SwitchSpec>& switchSpecs() const noexcept { return switches_; }
     juce::String getTooltip() override;
@@ -169,6 +172,7 @@ private:
     void applyEditorParam(pvsparams::ParamId id, int rawVal);
     void applyDiscreteEditorParam(pvsparams::ParamId id, int rawVal);
     void stepEditorParamByWheel(pvsparams::ParamId id, float deltaY, bool fine);
+    void stepProgrammerEncoder(int encIdx, int stepDir, bool insideActiveGesture);
     void applyContinuousHostParam(const juce::String& apvtsId, float rawVal,
                                   const std::function<void(float)>& applyFn);
     void openBankMenu();
@@ -184,6 +188,7 @@ private:
     ProphetVsPopupLookAndFeel popupLaf_;
     OpenAmProphetVsProcessor& proc_;
     OpenAmProphetVsProcessor::UiSnapshot snap_;
+    ProphetVsProgrammer programmer_;
     ProphetVsEditorDeck editorDeck_;
     suite::AnalogUnisonStrip unisonStrip_;
     Callbacks callbacks_;
@@ -225,6 +230,9 @@ private:
 
     int dragEditorSlot_ = -1;
     int dragMixPt_ = -1;
+    int dragProgPot_ = -1;
+    int dragProgEnc_ = -1;
+    float dragProgEncAccum_ = 0.0f;
     bool dragJoystick_ = false;
     bool dragBalance_ = false;
     bool dragMasterVol_ = false;
@@ -237,6 +245,7 @@ private:
     juce::RangedAudioParameter* activeGestureParam2_ = nullptr;
 
     int heldSwitchIdx_ = -1;
+    int heldProgBtn_ = -1;
     int heldPatchStep_ = -1; // 0 = prev, 1 = next
     int patchStepHoldTicks_ = 0;
     int mouseMidiNote_ = -1;
@@ -256,6 +265,10 @@ private:
     bool hoverPitchWheel_ = false;
     bool hoverModWheel_ = false;
     bool hoverCartPort_ = false;
+    int hoverProgPot_ = -1;
+    int hoverProgBtn_ = -1;
+    int hoverProgEnc_ = -1;
+    int hoverProgOledCol_ = -1;
     int hoverEditorSlot_ = -1;
 
     uint64_t lastVisualHash_ = 0;

@@ -166,6 +166,7 @@ if(PVS_BUILD_PLUGIN)
         src/PluginProcessor.cpp
         src/PluginEditor.cpp
         src/ui/ProphetVsPanel.cpp
+        src/ui/ProphetVsProgrammer.cpp
         src/ui/ProphetVsEditorDeck.cpp)
 
     target_sources(OpenAMProphetVS PRIVATE ${PVS_PLUGIN_SOURCES})
