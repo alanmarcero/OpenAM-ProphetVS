@@ -55,7 +55,7 @@ Cold boot loads **`Alan M Bank A`** (`presets/Alan_M_ProphetVS_Bank_A.syx` + `pr
 | **VS Keyboard Library** | 100 | 32 | `vs_keyboard_patches.syx` + `vs_keyboard_waves.syx` |
 | **Christian Internal Bank** | 100 | 32 | `Patches_Internal.syx` + `Waves_Internal.syx` |
 | **John Moser Collection** | 100 | 32 | `john-moser-patches.syx` + `john-moser-waves.syx` |
-| **OpenAM Curated** | 32 | 32 | Built-in clean-room MIT bank |
+| **OpenAM Curated** | 32 | 32 | Built-in clean-room OpenAM bank |
 | **AKWF CC0 Waves** | — | 32 | 32 Adventure Kid Waveforms (CC0 1.0) converted to 12-bit 128-sample VS waves |
 
 Full SHA-256 checksums, upstream URLs, and SysEx wire specifications are documented in [`docs/SYSEX.md`](docs/SYSEX.md) and [`presets/README.md`](presets/README.md).
