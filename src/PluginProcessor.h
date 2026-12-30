@@ -414,6 +414,13 @@ private:
     const MidiCcMapping::Entry* ccMasterVol_ = nullptr;
     const MidiCcMapping::Entry* ccStereoBal_ = nullptr;
     const MidiCcMapping::Entry* ccAuthenticDac_ = nullptr;
+    const MidiCcMapping::Entry* ccUniOn_ = nullptr;
+    const MidiCcMapping::Entry* ccUniModel_ = nullptr;
+    const MidiCcMapping::Entry* ccUniVoices_ = nullptr;
+    const MidiCcMapping::Entry* ccUniDetune_ = nullptr;
+    const MidiCcMapping::Entry* ccUniSpread_ = nullptr;
+    const MidiCcMapping::Entry* ccUniBody_ = nullptr;
+    const MidiCcMapping::Entry* ccUniVintage_ = nullptr;
     uint64_t lastUndoHash_ = 0;
 
     double sampleRate_ = 48000.0;

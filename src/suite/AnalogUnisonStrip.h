@@ -295,7 +295,7 @@ public:
         menu.addSubMenu("Vintage (Drift & Trim)", vintMenu);
         if (onParamGroupMenu) {
             menu.addSeparator();
-            menu.addItem(400, "Lock / CC / Value...");
+            menu.addItem(400, "Lock / MIDI Learn / CC...");
         }
     }
 

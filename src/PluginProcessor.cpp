@@ -337,6 +337,13 @@ OpenAmProphetVsProcessor::OpenAmProphetVsProcessor()
     ccStereoBal_ = midiCc_.findEntry("stereoBal");
     ccAuthenticDac_ = midiCc_.findEntry("authenticDac");
     unisonRefs_.bind(apvts_);
+    ccUniOn_ = midiCc_.findEntry(suite::kParamUnisonOn);
+    ccUniModel_ = midiCc_.findEntry(suite::kParamUnisonModel);
+    ccUniVoices_ = midiCc_.findEntry(suite::kParamUnisonVoices);
+    ccUniDetune_ = midiCc_.findEntry(suite::kParamUnisonDetune);
+    ccUniSpread_ = midiCc_.findEntry(suite::kParamUnisonSpread);
+    ccUniBody_ = midiCc_.findEntry(suite::kParamUnisonBody);
+    ccUniVintage_ = midiCc_.findEntry(suite::kParamUnisonVintage);
 
     userBanksRoot_ = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
                          .getChildFile("Alan Marcero")
@@ -2423,7 +2430,15 @@ void OpenAmProphetVsProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     combinedPeakL_ = std::max(blkPeakL, combinedPeakL_ * 0.88f);
     combinedPeakR_ = std::max(blkPeakR, combinedPeakR_ * 0.88f);
 
-    analogUnison_.process(outL, outR, numSamples, unisonRefs_.read());
+    suite::AnalogUnisonEnsemble::Params uniP = unisonRefs_.read();
+    if (ccUniOn_ != nullptr) uniP.enabled = MidiCcMapping::valueForEntry(ccUniOn_) >= 0.5f;
+    if (ccUniModel_ != nullptr) uniP.model = std::clamp(static_cast<int>(std::lround(MidiCcMapping::valueForEntry(ccUniModel_))), 0, 2);
+    if (ccUniVoices_ != nullptr) uniP.voices = std::clamp(static_cast<int>(std::lround(MidiCcMapping::valueForEntry(ccUniVoices_))), 2, 12);
+    if (ccUniDetune_ != nullptr) uniP.detuneCents = std::clamp(MidiCcMapping::valueForEntry(ccUniDetune_), 0.0f, 50.0f);
+    if (ccUniSpread_ != nullptr) uniP.spread = std::clamp(MidiCcMapping::valueForEntry(ccUniSpread_) * 0.01f, 0.0f, 1.0f);
+    if (ccUniBody_ != nullptr) uniP.body = std::clamp(MidiCcMapping::valueForEntry(ccUniBody_) * 0.01f, 0.0f, 1.0f);
+    if (ccUniVintage_ != nullptr) uniP.vintage = std::clamp(MidiCcMapping::valueForEntry(ccUniVintage_) * 0.01f, 0.0f, 1.0f);
+    analogUnison_.process(outL, outR, numSamples, uniP);
 
     safetyLimiter_.setMasterVolumeDb(rt.masterVolumeDb);
     safetyLimiter_.setMode(effectiveLimiterMode(rt));

@@ -450,6 +450,16 @@ void OpenAmProphetVsEditor::paint(juce::Graphics& g) {
     g.fillRect(footer);
     g.setColour(pvsui::col::kChassisLit);
     g.fillRect(footer.getX(), footer.getY(), footer.getWidth(), 1);
+    if (proc_.midiCc().isLearning()) {
+        auto display = proc_.midiCc().learningDisplayName();
+        if (display.isEmpty())
+            display = "Parameter";
+        g.setColour(juce::Colour(0xFFFFB347u));
+        g.setFont(pvsui::FontStore::get(pvsui::FontRole::Mono, 11.0f));
+        g.drawText("MIDI LEARN: " + display + " - move any MIDI CC (Esc or click banner to cancel)",
+                   footer.reduced(10, 1).withTrimmedRight(90),
+                   juce::Justification::centredLeft, true);
+    }
     g.setColour(pvsui::col::kInkMuted);
     g.setFont(pvsui::FontStore::get(pvsui::FontRole::Mono, 11.0f));
     g.drawText("v" JucePlugin_VersionString,
@@ -493,6 +503,11 @@ void OpenAmProphetVsEditor::focusLost(FocusChangeType) {
 
 bool OpenAmProphetVsEditor::keyPressed(const juce::KeyPress& key) {
     if (key.isKeyCode(juce::KeyPress::escapeKey)) {
+        if (proc_.midiCc().isLearning()) {
+            proc_.midiCc().cancelLearn();
+            repaint();
+            return true;
+        }
         if (patchBrowser_ != nullptr && patchBrowser_->isVisible()) {
             stopBrowserAudition();
             patchBrowser_->setVisible(false);

@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.1.1
+- Added top-level `MIDI Learn` / `MIDI Unlearn` items to single- and multi-parameter right-click menus across the faceplate, Synth Programmer, Editor Deck, Vector Editor, and Analog Unison strip, with an in-editor MIDI Learn status and confirmation banner (Esc or click to cancel), footer learn readout, and Channel Mode Message (CC 120-127) guards during MIDI Learn.
+
 ## 2.1.0
 - Added an integrated 3U 19-inch hardware **Synth Programmer for Prophet VS** mounted permanently above the 61-key keybed (`1440 x 1088` default window; `1440 x 1644` with the collapsible Editor Deck expanded):
   - **45 tactile rotary potentiometers** (39 matte-black pots + 6 electric-blue `MOD AMOUNT` pots) with radial LFO waveform icons (`TRI`, `SQR`, `SAW`, `RAMP`, `RND`), `2ND L` (`Mix Envelope` X/Y levels & rates) and `2ND R` (`8-Voice Pan`, `Program Name` characters `1-8`, and `Link Program`) illuminated secondary silkscreen layers.

@@ -100,6 +100,9 @@ public:
     juce::Point<float> toLogical(juce::Point<float> p) const noexcept;
     juce::Rectangle<int> logicalToScreenRect(juce::Rectangle<float> lr) const;
 
+    void buildUnifiedParamMenu(const std::vector<juce::String>& paramIds,
+                               juce::PopupMenu& root,
+                               std::vector<std::vector<float>>& allVals) const;
     void openUnifiedParamMenu(const std::vector<juce::String>& paramIds,
                               juce::Rectangle<float> anchorLogical);
     void openParamContextMenuForTesting(const juce::String& paramId, juce::Rectangle<float> anchorLogical);
@@ -227,6 +230,7 @@ private:
     bool qwertyEnabled_ = true;
     bool scrollWheelEnabled_ = true;
     bool snapshotOverrideActive_ = false;
+    bool wasLearning_ = false;
 
     int dragEditorSlot_ = -1;
     int dragMixPt_ = -1;

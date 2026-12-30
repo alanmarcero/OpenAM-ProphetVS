@@ -1196,7 +1196,7 @@ bool runUiVerificationSuite() {
         std::cout << "  [PASS] Panel, utility, unison, performance, and deck controls show their names on hover.\n";
     }
 
-    // The ANALOG menu reaches Lock Param, CC Assignment and Value for the unison parameters.
+    // The ANALOG menu reaches Lock Param, MIDI Learn, CC Assignment and Value for the unison parameters.
     {
         suite::AnalogUnisonStrip* strip = nullptr;
         for (auto* child : panel.getChildren())
@@ -1212,9 +1212,37 @@ bool runUiVerificationSuite() {
         const int menusBefore = panel.openMenuCountForTesting();
         strip->applyAnalogModeMenuResult(400);
         if (!hasItem || panel.openMenuCountForTesting() != menusBefore + 1)
-            return fail("ANALOG menu does not open Lock Param, CC Assignment and Value");
+            return fail("ANALOG menu does not open Lock Param, MIDI Learn, CC Assignment and Value");
         juce::PopupMenu::dismissAllActiveMenus();
-        std::cout << "  [PASS] ANALOG menu opens Lock Param, CC Assignment and Value.\n";
+
+        // Assert both multi-param (ANALOG unison) and single-param unified menus expose MIDI Learn and MIDI Unlearn.
+        proc.midiCc().assignCc(suite::kParamUnisonModel, 71);
+        juce::PopupMenu multiMenu;
+        std::vector<std::vector<float>> multiVals;
+        panel.buildUnifiedParamMenu({ suite::kParamUnisonModel, suite::kParamUnisonBody, suite::kParamUnisonVintage },
+                                    multiMenu, multiVals);
+        bool multiHasLearn = false;
+        bool multiHasUnlearn = false;
+        for (juce::PopupMenu::MenuItemIterator it(multiMenu); it.next();) {
+            if (it.getItem().text == "MIDI Learn" && it.getItem().subMenu != nullptr) multiHasLearn = true;
+            if (it.getItem().text == "MIDI Unlearn" && it.getItem().subMenu != nullptr) multiHasUnlearn = true;
+        }
+        proc.midiCc().assignCc(suite::kParamUnisonModel, -1);
+
+        proc.midiCc().assignCc("filterCutoff", 74);
+        juce::PopupMenu singleMenu;
+        std::vector<std::vector<float>> singleVals;
+        panel.buildUnifiedParamMenu({ "filterCutoff" }, singleMenu, singleVals);
+        bool singleHasLearn = false;
+        bool singleHasUnlearn = false;
+        for (juce::PopupMenu::MenuItemIterator it(singleMenu); it.next();) {
+            if (it.getItem().itemID == 6 && it.getItem().text == "MIDI Learn") singleHasLearn = true;
+            if (it.getItem().itemID == 7 && it.getItem().text == "MIDI Unlearn (CC 74)") singleHasUnlearn = true;
+        }
+        proc.midiCc().assignCc("filterCutoff", -1);
+        if (!multiHasLearn || !multiHasUnlearn || !singleHasLearn || !singleHasUnlearn)
+            return fail("Unified parameter menu missing MIDI Learn or MIDI Unlearn items");
+        std::cout << "  [PASS] ANALOG and single-param menus expose Lock Param, MIDI Learn, MIDI Unlearn, CC Assignment, and Value.\n";
     }
 
     // -------------------------------------------------------------------------
@@ -1359,6 +1387,58 @@ bool runUiVerificationSuite() {
                 if (proc.midiCc().hasOverride("masterVol"))
                     return fail("Wave 2C: double-click on Master Volume failed to clear CC override");
                 proc.midiCc().assignCc("masterVol", -1);
+            }
+
+            // Interactive MIDI Learn: arm, ignore CC 120/121/123, capture CC 0 and normal CC through processBlock,
+            // immediate apply, flushHostNotification, unlearn, and Esc banner cancel.
+            {
+                auto sendCcBlock = [&](std::initializer_list<std::pair<int, int>> ccs) {
+                    juce::AudioBuffer<float> buf(2, 128);
+                    buf.clear();
+                    juce::MidiBuffer midi;
+                    int pos = 0;
+                    for (const auto& kv : ccs)
+                        midi.addEvent(juce::MidiMessage::controllerEvent(1, kv.first, kv.second), pos++);
+                    proc.processBlock(buf, midi);
+                };
+
+                proc.midiCc().resetParamToDefault("masterVol");
+                const int baseChildren = editor->getNumChildComponents();
+                proc.midiCc().startLearn("masterVol", editor.get());
+                const bool armedOk = proc.midiCc().isLearning("masterVol")
+                                  && proc.midiCc().learningDisplayName() == "Master Volume"
+                                  && editor->getNumChildComponents() == baseChildren + 1;
+                sendCcBlock({ { 120, 0 }, { 121, 0 }, { 123, 0 } });
+                const bool ignoredMode = proc.midiCc().isLearning("masterVol")
+                                      && proc.midiCc().assignment("masterVol") == -1;
+                sendCcBlock({ { 0, 64 } });
+                const float exp64 = 64.0f / 127.0f;
+                const bool learnedCc0 = !proc.midiCc().isLearning()
+                                     && proc.midiCc().assignment("masterVol") == 0
+                                     && proc.midiCc().hasMapping(0)
+                                     && std::abs(proc.midiCc().valueFor("masterVol") - exp64) < 0.02f
+                                     && std::abs(proc.getUiSnapshot().masterVol - exp64) < 0.02f
+                                     && proc.midiCc().flushHostNotification()
+                                     && !proc.midiCc().flushHostNotification();
+                proc.midiCc().startLearn("masterVol", editor.get());
+                sendCcBlock({ { 102, 100 } });
+                const float exp100 = 100.0f / 127.0f;
+                const bool learnedCc102 = !proc.midiCc().isLearning()
+                                       && proc.midiCc().assignment("masterVol") == 102
+                                       && std::abs(proc.midiCc().valueFor("masterVol") - exp100) < 0.02f
+                                       && proc.midiCc().flushHostNotification()
+                                       && !proc.midiCc().hasMapping(0);
+                proc.midiCc().assignCc("masterVol", -1);
+                const bool unlearnedOk = proc.midiCc().assignment("masterVol") == -1
+                                      && !proc.midiCc().hasMapping(102)
+                                      && std::abs(proc.midiCc().valueFor("masterVol") - 0.92f) < 0.02f;
+                proc.midiCc().startLearn("masterVol", editor.get());
+                const bool escCancelled = editor->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey))
+                                       && !proc.midiCc().isLearning()
+                                       && editor->getNumChildComponents() == baseChildren;
+                if (!armedOk || !ignoredMode || !learnedCc0 || !learnedCc102 || !unlearnedOk || !escCancelled)
+                    return fail("MIDI Learn verification failed in processBlock / banner lifecycle");
+                std::cout << "  [PASS] MIDI Learn ignores CC 120/121/123, captures CC 0 and normal CC with immediate apply, flushHostNotification, unlearn, and Esc cancel.\n";
             }
 
             // Wave 2B & 2D: Overlay QWERTY/Cmd+Z guard + note release + ExtendedSettingsDialog Interface & HW ROM label height

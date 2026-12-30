@@ -208,6 +208,12 @@ void ProphetVsPanel::setDeterministicRenderMode(bool deterministic) noexcept {
 
 void ProphetVsPanel::refreshSnapshot() {
     unisonStrip_.syncFromProcessor();
+    const bool learningNow = proc_.midiCc().isLearning();
+    if (learningNow != wasLearning_) {
+        wasLearning_ = learningNow;
+        if (auto* parent = getParentComponent())
+            parent->repaint();
+    }
     if (snapshotOverrideActive_)
         return;
     snap_ = proc_.getUiSnapshot();
@@ -371,6 +377,12 @@ void ProphetVsPanel::timerCallback() {
     }
 
     unisonStrip_.syncFromProcessor();
+    const bool learningNow = proc_.midiCc().isLearning();
+    if (learningNow != wasLearning_) {
+        wasLearning_ = learningNow;
+        if (auto* parent = getParentComponent())
+            parent->repaint();
+    }
     if (snapshotOverrideActive_)
         return;
 
@@ -2266,27 +2278,76 @@ void ProphetVsPanel::openParamContextMenuForTesting(const juce::String& paramId,
     openUnifiedParamMenu({ paramId }, anchorLogical);
 }
 
-// Unified Right-click / Alt-click menu: strictly "Lock Param", "CC Assignment", and "Value" (zero padlocks).
-void ProphetVsPanel::openUnifiedParamMenu(const std::vector<juce::String>& paramIds,
-                                          juce::Rectangle<float> anchorLogical) {
+// Unified Right-click / Alt-click menu: "Lock Param", "MIDI Learn", "MIDI Unlearn", "CC Assignment", and "Value" (zero padlocks).
+void ProphetVsPanel::buildUnifiedParamMenu(const std::vector<juce::String>& paramIds,
+                                           juce::PopupMenu& root,
+                                           std::vector<std::vector<float>>& allVals) const {
+    allVals.clear();
     if (paramIds.empty())
         return;
-    juce::PopupMenu root;
-    root.setLookAndFeel(&popupLaf_);
 
     if (paramIds.size() == 1u) {
         const juce::String& pid = paramIds.front();
         proc_.midiCc().addLockMenuItem(root, pid, 1);
+
+        const bool learning = proc_.midiCc().isLearning(pid);
+        const int assigned = proc_.midiCc().assignment(pid);
+        root.addItem(6, learning ? "Cancel MIDI Learn" : "MIDI Learn", true, learning);
+        if (assigned >= 0)
+            root.addItem(7, "MIDI Unlearn (CC " + juce::String(assigned) + ")");
 
         juce::PopupMenu ccSub;
         proc_.midiCc().addMenuItems(ccSub, pid, 10000);
         root.addSubMenu("CC Assignment", ccSub);
 
         juce::PopupMenu valSub;
-        std::vector<float> vals;
-        proc_.midiCc().addValueMenuItems(valSub, pid, vals, 20000);
+        allVals.resize(1u);
+        proc_.midiCc().addValueMenuItems(valSub, pid, allVals[0], 20000);
         root.addSubMenu("Value", valSub);
+        return;
+    }
 
+    // Multi-parameter control (e.g., Vector Joystick X & Y, Analog Unison Model/Body/Vintage)
+    juce::PopupMenu lockSub;
+    juce::PopupMenu learnSub;
+    juce::PopupMenu unlearnSub;
+    juce::PopupMenu ccSub;
+    juce::PopupMenu valSub;
+    allVals.assign(paramIds.size(), {});
+    for (size_t i = 0; i < paramIds.size(); ++i) {
+        auto* p = proc_.apvts().getParameter(paramIds[i]);
+        const juce::String name = (p != nullptr) ? p->getName(64) : paramIds[i];
+        lockSub.addItem(static_cast<int>(i) + 1, name, true, proc_.midiCc().isLocked(paramIds[i]));
+        learnSub.addItem(1000 + static_cast<int>(i), name, true, proc_.midiCc().isLearning(paramIds[i]));
+        if (const int cc = proc_.midiCc().assignment(paramIds[i]); cc >= 0)
+            unlearnSub.addItem(2000 + static_cast<int>(i), name + " (CC " + juce::String(cc) + ")");
+        juce::PopupMenu ccP;
+        proc_.midiCc().addMenuItems(ccP, paramIds[i], 10001 + static_cast<int>(i) * 130);
+        ccSub.addSubMenu(name, ccP);
+        juce::PopupMenu valP;
+        proc_.midiCc().addValueMenuItems(valP, paramIds[i], allVals[i], 20000 + static_cast<int>(i) * 100);
+        valSub.addSubMenu(name, valP);
+    }
+    root.addSubMenu("Lock Param", lockSub);
+    root.addSubMenu("MIDI Learn", learnSub);
+    if (unlearnSub.getNumItems() > 0)
+        root.addSubMenu("MIDI Unlearn", unlearnSub);
+    root.addSubMenu("CC Assignment", ccSub);
+    root.addSubMenu("Value", valSub);
+}
+
+void ProphetVsPanel::openUnifiedParamMenu(const std::vector<juce::String>& paramIds,
+                                          juce::Rectangle<float> anchorLogical) {
+    if (paramIds.empty())
+        return;
+    juce::PopupMenu root;
+    root.setLookAndFeel(&popupLaf_);
+    std::vector<std::vector<float>> allVals;
+    buildUnifiedParamMenu(paramIds, root, allVals);
+
+    if (paramIds.size() == 1u) {
+        const juce::String& pid = paramIds.front();
+        const auto vals = allVals.empty() ? std::vector<float>{} : allVals[0];
         ++openMenuCount_;
         root.showMenuAsync(
             juce::PopupMenu::Options()
@@ -2300,7 +2361,22 @@ void ProphetVsPanel::openUnifiedParamMenu(const std::vector<juce::String>& param
                     return;
                 if (safe->proc_.midiCc().applyLockMenuItem(pid, sel, 1))
                     return;
-                if (safe->proc_.midiCc().applyMenuItem(pid, sel, 10000))
+                if (sel == 6) {
+                    if (safe->proc_.midiCc().isLearning(pid)) {
+                        safe->proc_.midiCc().cancelLearn();
+                        return;
+                    }
+                    safe->proc_.midiCc().startLearn(pid, safe.getComponent());
+                    return;
+                }
+                if (sel == 7) {
+                    if (safe->proc_.midiCc().assignment(pid) != -1) {
+                        safe->proc_.midiCc().assignCc(pid, -1);
+                        safe->proc_.updateHostDisplay(juce::AudioProcessor::ChangeDetails{}.withNonParameterStateChanged(true));
+                    }
+                    return;
+                }
+                if (safe->proc_.midiCc().applyMenuItem(pid, sel, 10000, safe.getComponent()))
                     return;
                 const int valIdx = sel - 20000;
                 if (valIdx >= 0 && valIdx < static_cast<int>(vals.size())) {
@@ -2314,26 +2390,6 @@ void ProphetVsPanel::openUnifiedParamMenu(const std::vector<juce::String>& param
             });
         return;
     }
-
-    // Multi-parameter control (e.g., Vector Joystick X & Y)
-    juce::PopupMenu lockSub;
-    juce::PopupMenu ccSub;
-    juce::PopupMenu valSub;
-    std::vector<std::vector<float>> allVals(paramIds.size());
-    for (size_t i = 0; i < paramIds.size(); ++i) {
-        auto* p = proc_.apvts().getParameter(paramIds[i]);
-        const juce::String name = (p != nullptr) ? p->getName(64) : paramIds[i];
-        lockSub.addItem(static_cast<int>(i) + 1, name, true, proc_.midiCc().isLocked(paramIds[i]));
-        juce::PopupMenu ccP;
-        proc_.midiCc().addMenuItems(ccP, paramIds[i], 10001 + static_cast<int>(i) * 130);
-        ccSub.addSubMenu(name, ccP);
-        juce::PopupMenu valP;
-        proc_.midiCc().addValueMenuItems(valP, paramIds[i], allVals[i], 20000 + static_cast<int>(i) * 100);
-        valSub.addSubMenu(name, valP);
-    }
-    root.addSubMenu("Lock Param", lockSub);
-    root.addSubMenu("CC Assignment", ccSub);
-    root.addSubMenu("Value", valSub);
 
     ++openMenuCount_;
     root.showMenuAsync(
@@ -2363,7 +2419,27 @@ void ProphetVsPanel::openUnifiedParamMenu(const std::vector<juce::String>& param
             if (sel >= 10000) {
                 const size_t idx = static_cast<size_t>((sel - 10000) / 130);
                 if (idx < paramIds.size())
-                    safe->proc_.midiCc().applyMenuItem(paramIds[idx], sel, 10001 + static_cast<int>(idx) * 130);
+                    safe->proc_.midiCc().applyMenuItem(paramIds[idx], sel, 10001 + static_cast<int>(idx) * 130,
+                                                       safe.getComponent());
+                return;
+            }
+            if (sel >= 2000) {
+                const size_t idx = static_cast<size_t>(sel - 2000);
+                if (idx < paramIds.size() && safe->proc_.midiCc().assignment(paramIds[idx]) != -1) {
+                    safe->proc_.midiCc().assignCc(paramIds[idx], -1);
+                    safe->proc_.updateHostDisplay(juce::AudioProcessor::ChangeDetails{}.withNonParameterStateChanged(true));
+                }
+                return;
+            }
+            if (sel >= 1000) {
+                const size_t idx = static_cast<size_t>(sel - 1000);
+                if (idx < paramIds.size()) {
+                    if (safe->proc_.midiCc().isLearning(paramIds[idx])) {
+                        safe->proc_.midiCc().cancelLearn();
+                        return;
+                    }
+                    safe->proc_.midiCc().startLearn(paramIds[idx], safe.getComponent());
+                }
                 return;
             }
             const size_t idx = static_cast<size_t>(sel - 1);
